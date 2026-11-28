@@ -21,7 +21,7 @@ All `POST`s go through the kit's checks: `Origin: http://localhost:3000` plus th
 | `resonance` | `/chat` (Jyotish) when it extracts one | `resonance: {id, theme, aspect?, scope?, listener_words?, track_id?}` | Adds or updates a resonance (weight starts at 1.0) |
 | `mood` | `/voice` (Briand), or the UI when the listener corrects it | `mood: {energy?, positivity?, corrected?}` (0-1) | Updates current mood and the mood history |
 | `accept` / `reject` | Recommendation card buttons | — | Reward +1 / −1 |
-| `play` | Player, when a track stops or changes | `listened_ms`, `duration_ms` | Under 30 s = skip (−0.5); 60 % or more = listen (+0.5); otherwise 0 |
+| `play` | Player, when a track stops or changes | `listened_ms`, `duration_ms` | 60 % or more = listen (+0.5), so a full 30 s preview counts; otherwise under 30 s = skip (−0.5); otherwise 0 |
 | `listen` / `skip` | Optional, if the UI decides itself | — | +0.5 / −0.5 |
 | `refine` | Voice corrections ("slower", "wider") | `note` | Logged (reward 0) |
 | `forget` | "Forget that" | `resonance_id` or `artist` | Deletes it and its events, rather than down-weighting |
