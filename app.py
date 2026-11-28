@@ -15,7 +15,10 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from catalog import Catalog, CatalogError
 from media import fetch_media, valid_media
+from recommend import recommend, themes_from_text
+import voice
 from flask import Response, Flask, g, jsonify, redirect, request, send_file
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
@@ -27,6 +30,7 @@ COOKIE = 'unaite_sample'
 SESSION_TTL = 12 * 3600
 MAX_RESPONSE = 1024 * 1024
 MAX_SESSIONS = 1000
+MAX_VOICE_BODY = 3 * 1024 * 1024
 MAX_CHAT_TURNS = 20
 CHAT_SYSTEM = (
     'You are a music companion listening with the user. The conversation lasts for the whole '
@@ -222,11 +226,13 @@ class Session:
     token_expires: float = 0
     pending: dict | None = None
     chat: list = field(default_factory=list)
+    profile: dict = field(default_factory=dict)  # See recommend.py for the contract.
     lock: threading.RLock = field(default_factory=threading.RLock)
 
 
 def create_app(config=None, *, transport=upstream_transport, media_transport=fetch_media,
-               llm_transport=llm_transport, now=time.time, root=None):
+               llm_transport=llm_transport, now=time.time, root=None,
+               catalog=None, transcribe=voice.gradium_transcribe, speak=voice.gradium_speak):
     root = Path(root) if root is not None else Path(__file__).resolve().parent
     settings = os.environ if config is None else config
     client_id = configured_setting(settings.get('DEEZER_CLIENT_ID', ''))
@@ -242,6 +248,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     sessions = {}
     guard = threading.RLock()
     sdk = root / 'node_modules/@deezer/sdk-player/build/umd/index.js'
+    catalog = catalog or Catalog()
 
     def error(name, status):
         return jsonify(error=name), status
@@ -316,6 +323,8 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
                     del sessions[sid]
             g.session = sessions.get(g.sid)
         if request.method == 'POST':
+            if request.path == '/voice':
+                request.max_content_length = MAX_VOICE_BODY
             if request.headers.get('Origin') != ORIGIN or g.session is None:
                 return error('forbidden', 403)
             request.get_data()  # Enforce the size cap even for bodyless endpoints.
@@ -346,7 +355,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self' https://*.deezer.com https://*.dzcdn.net wss://live.deezer.com; "
+            "img-src 'self' https://*.dzcdn.net; connect-src 'self' https://*.deezer.com https://*.dzcdn.net wss://live.deezer.com; "
             "media-src 'self' blob: https://*.deezer.com https://*.dzcdn.net; "
             "worker-src 'self' blob:; form-action 'self' https://oauth.deezer.com https://account.deezer.com; "
             "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
@@ -387,6 +396,14 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     @app.get('/styles.css')
     def styles():
         return send_file(root / 'public/styles.css', mimetype='text/css')
+
+    @app.get('/voice-lab')
+    def voice_lab():
+        return send_file(root / 'public/voice-lab.html')
+
+    @app.get('/voice-lab.js')
+    def voice_lab_js():
+        return send_file(root / 'public/voice-lab.js', mimetype='text/javascript')
 
     @app.get('/sdk-player.js')
     def player_sdk():
@@ -490,6 +507,55 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
             return Response(data, status=status, headers=headers)
         except Exception:
             return error('media_failed', 502)
+
+    @app.post('/voice')
+    def voice_in():
+        """WAV audio in -> transcript, mood vector and fallback themes."""
+        if request.mimetype not in ('audio/wav', 'audio/x-wav', 'audio/wave'):
+            return error('unsupported_audio', 415)
+        try:
+            result = voice.analyse(request.get_data(), request.args.get('lang', 'fr'), transcribe)
+        except voice.VoiceError as exc:
+            status = 502 if str(exc) in ('stt_failed', 'gradium_not_configured') else 400
+            return error(str(exc), status)
+        result['themes'] = themes_from_text(result['transcript'])
+        with g.session.lock:
+            g.session.profile['mood'] = result['mood']['label']
+        return jsonify(result)
+
+    @app.post('/speak')
+    def speak_out():
+        body = request.get_json(silent=True)
+        text = body.get('text') if isinstance(body, dict) else None
+        if not isinstance(text, str) or not text.strip() or len(text) > voice.MAX_TTS_CHARS:
+            return error('invalid_text', 400)
+        try:
+            return Response(speak(text.strip()), mimetype='audio/wav')
+        except voice.VoiceError as exc:
+            return error(str(exc), 502)
+
+    @app.get('/recommendations')
+    def recommendations():
+        """?themes=a,b (or ?q=free text) [&seed=<track id>&mood=calme|neutre|énergique&discover=1&limit=10]"""
+        args = request.args
+        themes = [t for raw in args.getlist('themes') for t in raw.split(',')]
+        if not themes and args.get('q'):
+            themes = themes_from_text(args['q'])
+        seed = args.get('seed') or None
+        if seed is not None and not seed.isdigit():
+            return error('invalid_seed', 400)
+        try:
+            limit = min(20, max(1, int(args.get('limit', 10))))
+        except ValueError:
+            return error('invalid_limit', 400)
+        profile = dict(g.session.profile) if g.session else {}
+        try:
+            return jsonify(recommend(catalog, themes, seed_track_id=seed, mood=args.get('mood') or profile.get('mood'),
+                                     discover=args.get('discover') == '1', profile=profile, limit=limit))
+        except ValueError:
+            return error('no_themes', 400)
+        except CatalogError:
+            return error('catalog_failed', 502)
 
     @app.post('/chat')
     def chat():

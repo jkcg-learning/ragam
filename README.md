@@ -80,6 +80,18 @@ Flask est fixé à la version [3.1.3](https://pypi.org/project/Flask/3.1.3/).
 
 Le relais audio exige une session connectée et le jeton CSRF. Il accepte uniquement les URL HTTPS signées de fichiers MP3 sous `cdnt-stream.dzcdn.net/media/`, conserve les plages `Range`, refuse les redirections et ne transmet aucun cookie ni jeton OAuth au CDN. Chaque réponse est limitée à 32 Mio et le délai réseau à 30 secondes. Les URL signées restent en mémoire ; ne les journalisez pas.
 
+## Voix et recommandations
+
+Ajoutez `GRADIUM_API_KEY` dans `.env`. `GRADIUM_VOICE_ID` est facultatif : par défaut, la voix française Célestin. Page de test : [localhost:3000/voice-lab](http://localhost:3000/voice-lab).
+
+| Route | Entrée | Sortie |
+| --- | --- | --- |
+| `POST /voice?lang=fr` | WAV PCM 16 bits, mono ou stéréo, 8 à 48 kHz, 60 s maximum (`Content-Type: audio/wav`) | `transcript`, `segments`, `mood` (`label` calme / neutre / énergique, `vector`, `features`), `themes` (repli par mots-clés) |
+| `POST /speak` | `{"text": "…"}`, 1 000 caractères maximum | Audio WAV (Gradium TTS) |
+| `GET /recommendations` | `themes=a,b` ou `q=texte libre`, et facultativement `seed=<id du morceau>`, `mood`, `discover=1`, `limit` (20 maximum) | `tracks` classés, chacun avec `reason.text` et les playlists Deezer qui le justifient, plus `discovery` et `genres` |
+
+Les POST exigent l'origine et le jeton CSRF, comme les autres routes. L'humeur vient de l'audio (volume, hauteur, débit, pauses) : elle estime l'énergie de la voix, pas une émotion. La dernière humeur est gardée dans la session et ajoute une recherche « calme » ou « énergie », avec un poids réduit. `/feedback` et `/chat` peuvent remplir `session.profile` (`track_scores`, `artist_scores`, `exclude`), lu par `/recommendations` ; le contrat est décrit dans `recommend.py`. Les morceaux et les raisons viennent uniquement de la Simple API Deezer (`api.deezer.com`).
+
 ## GraphQL Playground
 
 Après la connexion dans la sample app, ouvrez [localhost:3000/playground](http://localhost:3000/playground). L’éditeur utilise la même session OAuth et le relais local : aucun jeton à copier. Choisissez un exemple (profil, artistes, permissions ou introspection), modifiez la requête et ses variables JSON, puis cliquez sur **Exécuter**. La réponse complète affiche aussi les erreurs GraphQL et le statut HTTP. Une seule opération est prise en charge par requête. L’introspection peut être refusée selon les droits de l’API.
