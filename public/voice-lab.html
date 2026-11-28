@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice lab — voix et recommandations</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main>
+    <h1>Voice lab</h1>
+    <p>Test de <code>POST /voice</code>, <code>GET /recommendations</code> et <code>POST /speak</code>. <a href="/">Retour à l'app</a></p>
+
+    <section>
+      <h2>1. Parler</h2>
+      <button id="record" type="button">Appuyer pour parler</button>
+      <select id="lang" aria-label="Langue">
+        <option value="fr">Français</option><option value="en">English</option><option value="any">Auto</option>
+      </select>
+      <p id="voice-status" role="status"></p>
+      <p><strong>Transcription :</strong> <span id="transcript">—</span></p>
+      <p><strong>Humeur :</strong> <span id="mood">—</span></p>
+      <pre id="mood-details"></pre>
+    </section>
+
+    <section>
+      <h2>2. Recommander</h2>
+      <label>Thèmes (séparés par des virgules) <input id="themes" size="50"></label>
+      <label>Morceau de départ (id) <input id="seed" size="12" inputmode="numeric"></label>
+      <label><input id="discover" type="checkbox"> Découverte hors du genre de départ</label>
+      <button id="recommend" type="button">Recommander</button>
+      <p id="reco-status" role="status"></p>
+      <ol id="tracks"></ol>
+    </section>
+
+    <section>
+      <h2>3. Réponse vocale</h2>
+      <input id="say" size="60" value="Voici quelques morceaux qui parlent du temps qui passe.">
+      <button id="speak" type="button">Lire</button>
+      <p id="speak-status" role="status"></p>
+    </section>
+  </main>
+  <script src="/voice-lab.js"></script>
+</body>
+</html>
