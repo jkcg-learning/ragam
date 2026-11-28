@@ -6,7 +6,6 @@
 <title>Ragam on Deezer</title>
 <link rel="stylesheet" href="ragam.css">
 <script src="ragam.js" defer></script>
-<script src="/wav.js" defer></script>
 <script src="ragam-live.js" defer></script>
 </head>
 <body class="mode-empty" data-state="idle">
@@ -27,6 +26,7 @@
              role="combobox" aria-expanded="false" aria-controls="searchResults" aria-autocomplete="list">
     </label>
     <ul id="searchResults" class="search-results" role="listbox" aria-label="Search results" hidden></ul>
+    <p id="searchStatus" class="search-results search-status" role="status" hidden></p>
   </div>
 
   <div class="top-actions">
@@ -72,10 +72,15 @@
       <div class="np-bar"><div id="npProgress" class="np-fill"></div></div>
       <span class="np-time dim">0:30</span>
     </div>
+    <button id="npReplay" class="pill small" type="button" hidden>Replay preview</button>
     <div id="resonanceMini" class="res-mini" hidden>
       <div class="lbl">Your resonance</div>
       <div id="resonanceMiniTheme" class="res-mini-theme"></div>
       <div id="resonanceMiniMeta" class="res-mini-meta"></div>
+    </div>
+    <div id="resultsVoice" class="results-voice" hidden>
+      <span id="resultsVoiceStatus" role="status"></span>
+      <button id="resultsVoiceEnd" class="pill small" type="button">End voice</button>
     </div>
     <button id="talkAgain" class="talk-again" type="button">
       <span class="talk-again-orb" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0014 0M12 18v3"></path></svg></span>
@@ -108,12 +113,13 @@
 
   <!-- 6–7 · UNDERSTOOD + PICKS -->
   <section id="results" class="results" aria-label="Results">
-    <article id="understood" class="understood" aria-label="What I understood">
+    <article id="understood" class="understood" aria-label="What I understood" hidden>
       <div class="u-head">
         <div class="lbl accent">What I understood</div>
         <div class="u-badges"><span id="uSentiment" class="chip"></span><span id="uVoice" class="chip"></span></div>
       </div>
       <div id="uTheme" class="u-theme"></div>
+      <p id="uComparison" class="dim" hidden></p>
       <div class="u-row">
         <div class="u-field"><span class="lbl">It's the</span>
           <div class="seg" id="uAspect"><span data-v="lyrical">Lyrics</span><span data-v="musical">Music</span><span data-v="emotional">Emotion</span></div></div>
@@ -137,6 +143,7 @@
       <div class="skel-grid"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
     </div>
     <ul id="picks" class="picks" aria-label="Recommended tracks"></ul>
+    <p id="picksEmpty" class="dim" role="status" hidden>No playable picks found. Try asking for a different direction.</p>
   </section>
 </main>
 

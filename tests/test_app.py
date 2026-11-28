@@ -8,6 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from unittest.mock import patch
 
 ORIGIN = 'http://localhost:3000'
 
@@ -41,6 +42,28 @@ class SampleTests(unittest.TestCase):
             response.close()
             form_action = next(d.strip() for d in policy.split(';') if d.strip().startswith('form-action '))
             self.assertEqual(form_action.split()[1:], ["'self'", 'https://oauth.deezer.com', 'https://account.deezer.com'])
+
+    def test_voice_signaling_has_session_and_csrf_gate_for_native_webrtc_methods(self):
+        from app import create_app
+        self.client = create_app({
+            'DEEZER_CLIENT_ID': 'test-client', 'RAGAM_LIVE_VOICE': '1',
+            'VOICE_SERVICE_TOKEN': 'test-service-token',
+        }, transport=self.transport, now=lambda: self.now, root=self.root).test_client()
+        path = '/api/voice/webrtc'
+        self.assertTrue(self.session()['liveVoice'])
+        self.assertEqual(self.post(path, {'type': 'offer'}).status_code, 401)
+        self.login()
+        headers = {'Origin': ORIGIN, 'X-CSRF-Token': self.session()['csrf']}
+        with patch('app.build_opener') as broker:
+            broker.return_value.open.return_value.__enter__.return_value.read.return_value = b'{}'
+            for method in ('POST', 'PATCH', 'DELETE'):
+                body = {'attempt': 'a'} if method == 'DELETE' else {}
+                self.assertEqual(self.client.open(path, method=method, base_url=ORIGIN, json=body).status_code, 403)
+                self.assertEqual(self.client.open(path, method=method, base_url=ORIGIN, headers=headers, json=body).status_code, 200)
+            calls = [call.args[0] for call in broker.return_value.open.call_args_list]
+            self.assertEqual([request.method for request in calls], ['POST', 'PATCH', 'DELETE'])
+            self.assertEqual(len({request.get_header('X-ragam-owner') for request in calls}), 1)
+            self.assertEqual(len(calls[0].get_header('X-ragam-owner')), 64)
 
     def test_playground_assets_are_reachable_without_exposing_private_files(self):
         for name in ['playground.html', 'playground.mjs', 'playground.css']:

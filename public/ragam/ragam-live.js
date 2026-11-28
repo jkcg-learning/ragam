@@ -2,9 +2,9 @@
  *
  * ragam.js owns the look (window.ui); this file connects it to the backend:
  *   search      GET  /catalog/search
- *   talk        WavRecorder -> POST /voice -> POST /chat -> POST /speak
+ *   talk        Pipecat SmallWebRTC
  *   picks       GET  /recommendations
- *   learning    POST /feedback (resonance, mood, play, accept, reject), GET /profile
+ *   learning    POST /feedback (listening and stated preferences), GET /profile
  * /ragam/?demo keeps the scripted demo from ragam.js and skips all of this.
  */
 (() => {
@@ -36,24 +36,21 @@
     }
     return pool.slice(0, n);
   }
-  const VOICE_LABEL = {calme: 'calm', neutre: 'neutral', 'énergique': 'energetic'};
   const ASPECT_LINE = {lyrical: "It's the lyrics. Every time.", musical: "It's the sound that gets you.",
     emotional: "It's the feeling, every time."};
 
   let session = null;
-  let recorder = null;
-  let lastTurn = null;        // last /chat answer: resonance id and search terms for the next picks
-  let talkedAbout = new Set();
+  const talkedAbout = new Set();
   const liked = [];           // picks liked this session, for the recap
   const startedAt = Date.now();
 
   /* ---------- API ---------- */
-  async function api(path, {method = 'GET', json, body, type} = {}) {
+  async function api(path, {method = 'GET', json, body, type, signal} = {}) {
     const headers = {};
     if (method !== 'GET') headers['X-CSRF-Token'] = session?.csrf || '';
     if (json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(json); }
     if (type) headers['Content-Type'] = type;
-    const response = await fetch(path, {method, headers, body, credentials: 'same-origin'});
+    const response = await fetch(path, {method, headers, body, signal, credentials: 'same-origin'});
     const isJson = (response.headers.get('Content-Type') || '').includes('json');
     const data = isJson ? await response.json() : await response.blob();
     if (!response.ok) throw new Error((isJson && data.error) || 'request_failed');
@@ -66,11 +63,8 @@
 
   /* ---------- errors -> toasts ---------- */
   const ERRORS = {
-    llm_not_configured: ['The conversation is not set up', 'Add LLM_BASE_URL, LLM_API_KEY and LLM_MODEL to .env.'],
-    llm_failed: ["I couldn't answer that one", 'Try saying it again.'],
-    gradium_not_configured: ['Voice is not set up', 'Add GRADIUM_API_KEY to .env.'],
-    stt_failed: ["I couldn't transcribe that", 'Try again, a little closer to the mic.'],
-    audio_too_short: ['That was very short', 'Speak for at least a second.'],
+    live_voice_unavailable: ['Voice is unavailable', 'You can keep listening and try voice again in a moment.'],
+    voice_busy: ['Voice is already in use', 'End the conversation in the other window first.'],
     catalog_failed: ["Deezer's catalogue didn't answer", 'Try again in a moment.'],
     refresh_failed: ['Your Deezer session expired', 'Sign in again.'],
     forbidden: ['Your session expired', 'Reload the page.'],
@@ -115,17 +109,20 @@
   let listening = null;  // {track, heard}
   function reportListen() {
     if (!listening) return;
-    const {track, heard} = listening;
+    const {track, heard, duration} = listening;
     listening = null;
-    const duration = Math.round((player.duration || 30) * 1000);
     if (heard >= 1.5) feedback({type: 'play', ...trackFields(track), listened_ms: Math.round(heard * 1000), duration_ms: duration}).catch(() => {});
   }
-  function startListen(track) { reportListen(); if (track?.preview) listening = {track, heard: 0}; }
-  player.addEventListener('timeupdate', () => { if (listening) listening.heard = Math.max(listening.heard, player.currentTime); });
+  function startListen(track) { reportListen(); if (track?.preview) listening = {track, heard: 0, duration: 30000}; }
+  player.addEventListener('timeupdate', () => {
+    if (!listening) return;
+    listening.heard = Math.max(listening.heard, player.currentTime);
+    if (Number.isFinite(player.duration)) listening.duration = Math.round(player.duration * 1000);
+  });
   player.addEventListener('ended', () => { if (listening) listening.heard = player.duration || listening.heard; reportListen(); });
 
   /* ---------- search and suggestions ---------- */
-  ui.setSearchProvider(async (q) => (await api('/catalog/search?q=' + encodeURIComponent(q))).tracks.slice(0, 6));
+  ui.setSearchProvider(async (q, signal) => (await api('/catalog/search?q=' + encodeURIComponent(q), {signal})).tracks.slice(0, 6));
   async function loadSuggestions() {
     // Ask for 7 so a missing or preview-less track never leaves a gap; show the first 5.
     const found = await Promise.all(pickSuggestions(7).map((q) =>
@@ -138,145 +135,344 @@
     if (list.length) ui.renderSuggestions(list);
   }
 
-  ui.on('track', (track) => { startListen(track); });
-  ui.on('play', (pick) => { startListen(pick); });
+  /* ---------- live conversation ---------- */
+  let openVoice;
+  let conversation;
+  let turnTimeout;
+  let reply = '';
+  let transcript = '';
+  let voiceTurn = 0;
 
-  /* ---------- talking ---------- */
-  let audioCtx = null;
-  function unlockAudio() {
-    try {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-    } catch { audioCtx = null; }
+  function syncPlayer() {
+    conversation?.sync();
   }
-  addEventListener('pointerdown', unlockAudio, {capture: true});
-  addEventListener('keydown', unlockAudio, {capture: true});
+
+  function stopVoice() {
+    const active = conversation;
+    conversation = null;
+    clearTimeout(turnTimeout);
+    active?.close();
+    ui.attachAnalyser(null);
+    ui.setLiveVoice(false);
+    ui.duckMusic(false);
+    ui.setState('playing');
+  }
+
+  function waitForSpeech() {
+    clearTimeout(turnTimeout);
+    ui.attachAnalyser(null);
+    ui.setState('playing');
+    ui.duckMusic(false);
+  }
+
+  function voiceEvent(active, type, value) {
+    if (active !== conversation) return;
+    if (type === 'ready') {
+      waitForSpeech();
+    } else if (type === 'listening') {
+      voiceTurn += 1;
+      clearTimeout(turnTimeout);
+      reply = transcript = '';
+      ui.attachAnalyser(null);
+      ui.duckMusic(true);
+      ui.setState('listening');
+    } else if (type === 'thinking') {
+      ui.setState('thinking');
+      ui.setThinkingStep('heard');
+      if (transcript) ui.showUserWords(transcript);
+      turnTimeout = setTimeout(() => ui.setVoiceStatus('Still working…'), 4000);
+    } else if (type === 'transcript') {
+      transcript = value;
+      const track = ui.playerSnapshot().track;
+      if (track) talkedAbout.add(track.id || track.title);
+      ui.showUserWords(value);
+      ui.setThinkingStep('why');
+    } else if (type === 'speaking') {
+      clearTimeout(turnTimeout);
+      ui.duckMusic(true);
+      ui.setState('speaking');
+      ui.attachAnalyser(value);
+    } else if (type === 'reply') {
+      reply += value;
+      $('caption').textContent = reply;
+    } else if (type === 'drained') {
+      waitForSpeech();
+    } else if (type === 'music-command') {
+      const turn = voiceTurn;
+      const current = () => conversation === active && turn === voiceTurn;
+      musicCommand(value, current).then(
+        (result) => active.musicResult(value.id, result),
+        () => active.musicResult(value.id, {ok: false, error: 'reflection_unavailable'}),
+      );
+    } else if (type === 'disconnected' || type === 'error') {
+      stopVoice();
+      fail(new Error('live_voice_unavailable'));
+    }
+  }
 
   ui.on('micStart', async () => {
-    reportListen();
-    try {
-      recorder = await WavRecorder.start();
-    } catch {
-      recorder = null;
+    if (!session?.liveVoice || !openVoice) {
       ui.setState('playing');
-      return fail(new Error('mic_denied'));
+      return fail(new Error('live_voice_unavailable'));
     }
-    if (ui.state !== 'listening') { recorder.stop(); recorder = null; return; }  // cancelled while the mic opened
-    ui.attachAnalyser(recorder.analyser);
-    recorder.timer = setTimeout(() => { if (ui.state === 'listening') $('micBtn').click(); }, 15000);
-  });
-  ui.on('micCancel', () => {
-    if (!recorder) return;
-    clearTimeout(recorder.timer);
-    recorder.stop();
-    recorder = null;
-    ui.attachAnalyser(null);
-  });
-  ui.on('micStop', async () => {
-    const active = recorder;
-    recorder = null;
-    if (!active) { ui.setState('playing'); return; }
-    clearTimeout(active.timer);
+    if (!session.authenticated && !session.chatWithoutLogin) {
+      ui.setState('playing');
+      return fail(new Error('login_required'));
+    }
+    let active;
     try {
-      const wav = await active.stop();
-      ui.attachAnalyser(null);
-      const heard = await api('/voice?lang=' + encodeURIComponent(LANG), {method: 'POST', body: wav, type: 'audio/wav'});
-      if (!heard.transcript) throw new Error('stt_empty');
-      ui.showUserWords(heard.transcript);
-      await converse(heard.transcript, heard.mood);
+      active = openVoice({
+        csrf: session.csrf, lang: ['en', 'fr', 'any'].includes(LANG) ? LANG : 'en',
+        state: discoveryPlayerState, onEvent: (type, value) => voiceEvent(active, type, value),
+      });
+      conversation = active;
+      ui.setLiveVoice(true);
+      ui.setState('connecting');
+      ui.duckMusic(false);
+      turnTimeout = setTimeout(() => {
+        if (conversation === active) voiceEvent(active, 'error');
+      }, 12000);
+      await active.start();
     } catch (error) {
-      ui.attachAnalyser(null);
-      ui.setState('playing');
-      fail(error);
+      if (active && active !== conversation) return;
+      stopVoice();
+      fail(new Error(error?.status === 409 ? 'voice_busy' :
+        ['NotAllowedError', 'NotFoundError'].includes(error?.name) ? 'mic_denied' : 'live_voice_unavailable'));
     }
   });
-
-  async function converse(text, mood) {
-    const track = ui.track;
-    ui.setThinkingStep('why');
-    const body = {text, track: {id: track.id, title: track.title, artist: track.artist}};
-    if (mood && VOICE_LABEL[mood.label]) body.voice_mood = mood.label;
-    const turn = await api('/chat', {method: 'POST', json: body});
-    lastTurn = {resonanceId: turn.resonance?.id || null, search: turn.search};
-    talkedAbout.add(track.id || track.title);
-    ui.setThinkingStep('search');
-
-    // Learning: what resonated, and the voice energy of a spoken turn.
-    if (turn.resonance?.id) feedback({type: 'resonance', track_id: trackFields(track).track_id,
-      resonance: {...turn.resonance, track_id: trackFields(track).track_id}}).catch(() => {});
-    if (typeof mood?.arousal === 'number') feedback({type: 'mood', mood: {energy: mood.arousal}}).catch(() => {});
-
-    const picks = fetchPicks();                                     // in parallel with the spoken reply
-    const voice = api('/speak', {method: 'POST', json: {text: turn.reply.slice(0, 1000)}}).catch(() => null);
-    ui.setState('speaking');
-    await speak(turn.reply, await voice);
-    ui.setState('playing');
-    const voiceMood = mood && typeof mood.arousal === 'number' ? {label: VOICE_LABEL[mood.label] || 'neutral', arousal: mood.arousal} : null;
-    ui.showUnderstood(turn, voiceMood || {label: 'typed', arousal: 0});
-    ui.setPicksLoading(true);
-    try { ui.renderPicks(await picks); } catch (error) { ui.renderPicks([]); fail(error); }
-    refreshProfile();
-  }
-
-  async function speak(text, blob) {
-    const words = text.split(/\s+/).filter(Boolean).length;
-    if (!blob) return ui.showReply(text, words * 260);
-    const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
-    // Route the voice through an analyser so the orb moves with it, only if the context runs
-    // (a suspended context would silence the reply).
-    let source = null, analyser = null;
-    if (audioCtx && audioCtx.state === 'running') {
-      try {
-        source = audioCtx.createMediaElementSource(audio);
-        analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 512;
-        analyser.smoothingTimeConstant = 0.6;
-        source.connect(analyser); analyser.connect(audioCtx.destination);
-        ui.attachAnalyser(analyser);
-      } catch { source = analyser = null; }
-    }
-    try {
-      const started = new Promise((resolve) => { audio.onplaying = resolve; audio.onerror = resolve; });
-      const ended = new Promise((resolve) => { audio.onended = resolve; audio.onerror = resolve; });
-      const playing = audio.play().catch(() => null);
-      await Promise.race([started, playing.then(() => null)]);
-      const ms = Number.isFinite(audio.duration) ? audio.duration * 1000 * 0.92 : words * 260;
-      await Promise.all([ui.showReply(text, ms), audio.paused ? null : ended]);
-    } finally {
-      ui.attachAnalyser(null);
-      source?.disconnect(); analyser?.disconnect();
-      URL.revokeObjectURL(url);
-    }
-  }
+  ui.on('micStop', stopVoice);
+  ui.on('micCancel', stopVoice);
+  for (const event of ['playing', 'pause', 'ended', 'emptied', 'error']) player.addEventListener(event, syncPlayer);
+  addEventListener('pagehide', stopVoice);
 
   /* ---------- picks ---------- */
-  async function fetchPicks() {
-    const params = new URLSearchParams({discover: '1', limit: '6'});
-    const search = lastTurn?.search;
-    if (search?.themes?.length) params.set('themes', search.themes.join(','));
-    if (search?.artists?.length) params.set('artists', search.artists.join(','));
-    const seed = ui.track && trackFields(ui.track).track_id;
-    if (seed) params.set('seed', seed);
-    const data = await api('/recommendations?' + params);
-    return data.tracks.map(fromRecommendation);
+  const played = new Set();
+  const tracksById = new Map();
+  let prefetched;
+  let selection = 0;
+  let discovery;
+  let advancing;
+
+  function discoveryPlayerState() {
+    const picks = discovery?.picks || [];
+    return {...ui.playerSnapshot(), picks: picks.slice(0, 6).map(({id, title, artist}) => ({id, title, artist}))};
   }
+
+  async function fetchPicks(track = ui.playerSnapshot().track, themes = [], artists = []) {
+    const params = new URLSearchParams({discover: '1', limit: '6', from_seed: '1'});
+    const seed = track && trackFields(track).track_id;
+    if (seed) params.set('seed', seed);
+    for (const theme of themes) params.append('themes', theme);
+    for (const artist of artists) params.append('artists', artist);
+    const data = await api('/recommendations?' + params, {signal: AbortSignal.timeout(9000)});
+    return data.tracks.map(fromRecommendation).filter((pick) => pick.preview && !played.has(pick.id));
+  }
+
+  function prefetchPicks(track) {
+    const pending = fetchPicks(track);
+    prefetched = pending;
+    pending.catch(() => { if (prefetched === pending) prefetched = null; });
+  }
+
+  function trackSelected(track, {prefetch = true} = {}) {
+    startListen(track);
+    played.add(String(track.id));
+    tracksById.set(String(track.id), track);
+    selection += 1;
+    discovery = null;
+    prefetched = null;
+    syncPlayer();
+    if (prefetch) prefetchPicks(track);
+  }
+
+  function advance(themes = [], current = () => true, {prefetch = true} = {}) {
+    if (advancing?.selection === selection) return advancing.result;
+    const original = selection;
+    const result = (async () => {
+      try {
+        const picks = await (!themes.length && (discovery?.ranking || prefetched) || fetchPicks(undefined, themes));
+        if (selection !== original || !current()) return {ok: false, error: 'player_changed'};
+        for (const pick of picks) {
+          if (!current()) return {ok: false, error: 'player_changed'};
+          const playback = ui.setTrack(pick);
+          trackSelected(pick, {prefetch});
+          const chosen = selection;
+          const started = await playback;
+          if (selection !== chosen) return {ok: false, error: 'player_changed'};
+          if (started) return {ok: true, track: ui.playerSnapshot().track};
+        }
+        return {ok: false, error: 'no_playable_recommendation'};
+      } catch {
+        return {ok: false, error: 'recommendations_unavailable'};
+      }
+    })();
+    advancing = {selection: original, result};
+    result.finally(() => { if (advancing?.result === result) advancing = null; });
+    return result;
+  }
+
+  function presentDiscovery() {
+    if (!discovery || discovery.selection !== selection || !discovery.current()) return;
+    if (discovery.turn) ui.showUnderstood(discovery.turn, discovery.mood, false);
+    if (discovery.picks) ui.renderPicks(discovery.picks, false);
+    else ui.setPicksLoading(true, false);
+    if (!discovery.shown && discovery.viewVersion === ui.viewVersion && !ui.searchFocused) {
+      discovery.shown = true;
+      ui.showPicks();
+    }
+  }
+
+  function queueDiscovery(result, ranking, current = () => true) {
+    const previous = discovery;
+    const pending = {...result, selection, ranking, current, viewVersion: ui.viewVersion, shown: false};
+    discovery = pending;
+    if (!result.picks) presentDiscovery();
+    function canUseResults() {
+      if (discovery !== pending) return false;
+      if (current()) return true;
+      discovery = previous;
+      ui.setPicksLoading(false, false);
+      return false;
+    }
+    return ranking.then(
+      (picks) => {
+        if (!canUseResults()) return [];
+        pending.picks = picks;
+        syncPlayer();
+        presentDiscovery();
+        return picks;
+      },
+      () => {
+        if (!canUseResults()) return [];
+        pending.picks = [];
+        presentDiscovery();
+        return [];
+      },
+    );
+  }
+
+  async function reflect(command, current) {
+    const heard = tracksById.get(command.track_id) || ui.playerSnapshot().track;
+    const previous = tracksById.get(command.previous_id);
+    const alternateId = command.pick_id !== command.track_id ? command.pick_id : null;
+    const rejected = alternateId && discovery?.picks?.find((pick) => pick.id === alternateId);
+    const rejectedPrevious = alternateId && String(previous?.id) === alternateId ? previous : null;
+    if (alternateId && !rejected && !rejectedPrevious) {
+      return {ok: false, error: 'player_changed'};
+    }
+    if (command.preferred && (!previous || previous.id === heard.id)) {
+      return {ok: false, error: 'reflection_unavailable'};
+    }
+    const preferred = command.preferred === 'previous' ? previous : rejected || rejectedPrevious || heard;
+    const other = command.preferred === 'previous' ? heard : previous;
+    const word = command.listener_words;
+    const theme = command.theme;
+    const resonance = theme ? {
+      id: command.id, theme, aspect: command.aspect || 'emotional', scope: command.scope || 'session',
+      listener_words: word, track_id: String(preferred.id),
+    } : null;
+    const intent = command.sentiment === 'dislike' ?
+      {themes: [], artists: []} : {themes: command.themes, artists: command.artists || []};
+    const mood = Number.isFinite(command.energy) ? {label: moodLabel(command.energy), arousal: command.energy} : null;
+    const sentiment = command.sentiment;
+    const type = command.preferred ? 'compare' : sentiment === 'like' ? 'accept' :
+      sentiment === 'dislike' ? 'reject' : resonance ? 'resonance' : 'refine';
+    const original = selection;
+    let replacement;
+    if (type === 'reject' && !alternateId && !command.keep_playing) {
+      ui.setVoiceStatus('Finding the next track…');
+      replacement = await advance([], current, {prefetch: false});
+      if (replacement.error === 'player_changed') return replacement;
+      if (!replacement.ok && selection === original) ui.pausePreview();
+    }
+    try {
+      const saved = await feedback({
+        type, ...trackFields(preferred), other_track_id: command.preferred ? String(other.id) : null,
+        other_artist_id: command.preferred ? trackFields(other).artist_id : null,
+        resonance, intent, mood: mood ? {energy: mood.arousal} : null, note: word,
+      });
+      ui.renderProfile(toProfile(saved.profile));
+    } catch {
+      if (replacement?.ok) prefetchPicks(ui.playerSnapshot().track);
+      return {ok: false, error: 'reflection_unavailable'};
+    }
+    if (replacement?.ok && ui.playerSnapshot().track?.id === replacement.track.id) {
+      prefetchPicks(replacement.track);
+      return replacement;
+    }
+    if (selection !== original || !current()) return {ok: true, reflected: true};
+    if (rejected) {
+      const visible = discovery.picks.filter((pick) => pick.id !== rejected.id);
+      queueDiscovery({...discovery, picks: visible}, fetchPicks(heard));
+      presentDiscovery();
+      syncPlayer();
+      return {ok: true, reflected: true};
+    }
+    if (rejectedPrevious) return {ok: true, reflected: true};
+    const turn = {
+      resonance: resonance || {listener_words: word},
+      preferences: {sentiment: command.preferred ? 'compare' : sentiment},
+      comparison: command.preferred ? `You preferred “${preferred.title}” to “${other.title}”.` : '',
+      search: intent,
+    };
+    queueDiscovery({turn, mood, resonanceId: resonance?.id}, fetchPicks(heard, intent.themes, intent.artists));
+    return replacement || {ok: true, reflected: true};
+  }
+
+  async function musicCommand(command, current) {
+    const {action, themes, track_id: trackId} = command;
+    const state = ui.playerSnapshot();
+    if (!current() || state.track?.id !== trackId) return {ok: false, error: 'player_changed'};
+    if (action === 'next') return advance(themes, current);
+    if (action === 'reflect') return reflect(command, current);
+    if (action === 'facts') {
+      if (!/^\d+$/.test(trackId)) return {ok: false, error: 'catalog_failed'};
+      try {
+        const facts = await api('/catalog/track/' + trackId + (command.artist ? '?artist=1' : ''),
+          {signal: AbortSignal.timeout(6000)});
+        return {ok: true, facts};
+      } catch { return {ok: false, error: 'catalog_failed'}; }
+    }
+    if (action === 'play') {
+      if (!command.pick_id || command.pick_id === trackId) {
+        const started = state.playback === 'playing' || await ui.replayPreview();
+        return started ? {ok: true, track: ui.playerSnapshot().track} : {ok: false, error: 'no_playable_recommendation'};
+      }
+      const pick = discovery?.picks?.find((item) => item.id === command.pick_id);
+      if (!pick) return {ok: false, error: 'no_playable_recommendation'};
+      const playback = ui.setTrack(pick);
+      trackSelected(pick);
+      return await playback ? {ok: true, track: ui.playerSnapshot().track} : {ok: false, error: 'no_playable_recommendation'};
+    }
+    const original = selection;
+    const picks = await queueDiscovery({...discovery}, fetchPicks(undefined, themes), current);
+    if (selection !== original || !current()) return {ok: false, error: 'player_changed'};
+    return {ok: Boolean(picks.length), tracks: picks.slice(0, 3).map(({id, title, artist}) => ({id, title, artist}))};
+  }
+
+  ui.on('track', trackSelected);
+  ui.on('replay', startListen);
+  ui.on('play', (pick) => {
+    ui.setTrack(pick);
+    trackSelected(pick);
+  });
+  ui.on('previewEnded', () => {
+    syncPlayer();
+    if (discovery) presentDiscovery();
+    else queueDiscovery({}, prefetched || fetchPicks());
+  });
   async function react(pick, type) {
     if (listening?.track === pick) reportListen();  // the listen first, then the verdict
-    await feedback({type, ...trackFields(pick), resonance_id: lastTurn?.resonanceId});
+    await feedback({type, ...trackFields(pick), resonance_id: discovery?.resonanceId});
     if (type === 'accept') liked.push(pick);
     refreshProfile();
-    ui.setPicksLoading(true);
-    try { return await fetchPicks(); } catch (error) { fail(error); return []; }
+    return queueDiscovery({...discovery}, fetchPicks());
   }
   // On failure, show the remaining cards again rather than leaving the loader up.
   const keepList = (e) => { fail(e); ui.setPicksLoading(false); return null; };
   ui.on('like', (pick) => react(pick, 'accept').catch(keepList));
   ui.on('dislike', (pick) => react(pick, 'reject').catch(keepList));
-  ui.on('refresh', async () => {
-    ui.setPicksLoading(true);
-    try { ui.renderPicks(await fetchPicks()); } catch (error) { ui.renderPicks([]); fail(error); }
-  });
+  ui.on('refresh', () => queueDiscovery({...discovery}, fetchPicks()));
 
   /* ---------- recap ---------- */
   let lastRecap = null;
@@ -419,6 +615,7 @@
   });
 
   ui.on('endSession', async () => {
+    stopVoice();
     let profile = null;
     try { profile = await api('/profile'); } catch { /* recap from this page only */ }
     const top = (profile?.resonances || []).slice().sort((a, b) => b.weight - a.weight)[0];
@@ -451,8 +648,9 @@
     try {
       session = await api('/api/session');
       ui.setBanner(!session.authenticated && !session.chatWithoutLogin);
-      if (!session.llmReady) fail(new Error('llm_not_configured'));
-      else if (!session.voiceReady) fail(new Error('gradium_not_configured'));
+      if (session.liveVoice) {
+        try { ({openVoice} = await import('./ragam-voice.js')); } catch { /* music stays available */ }
+      }
     } catch (error) { fail(error); }
     loadSuggestions();
     refreshProfile();

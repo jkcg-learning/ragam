@@ -29,7 +29,9 @@ SCORED_TYPES = ('accept', 'reject', 'play', 'listen', 'skip')
 ASPECTS = ('lyrical', 'musical', 'emotional')
 SCOPES = ('lasting', 'session')
 EVENT_TYPES = ('accept', 'reject', 'play', 'listen', 'skip', 'refine', 'forget',
-               'resonance', 'mood', 'session_end')
+               'resonance', 'mood', 'compare', 'session_end')
+
+COMPARISON_SCORES = (0.75, -0.25)
 
 REWARD = {'accept': 1.0, 'listen': 0.5, 'skip': -0.5, 'reject': -1.0}
 SKIP_MS = 30_000          # stopped before 30 s -> skip
@@ -125,6 +127,27 @@ def parse_event(body):
     event['listened_ms'] = _number(body, 'listened_ms')
     event['duration_ms'] = _number(body, 'duration_ms')
     event['note'] = _text(body, 'note')
+    if event['type'] == 'compare':
+        other = _text(body, 'other_track_id', required=True)
+        if not event['track_id'] or not other.isdigit() or other == event['track_id']:
+            raise InvalidEvent('other_track_id')
+        event['other_track_id'] = other
+        other_artist = _text(body, 'other_artist_id')
+        if other_artist and not other_artist.isdigit():
+            raise InvalidEvent('other_artist_id')
+        event['other_artist_id'] = other_artist
+
+    if 'intent' in body:
+        intent = body['intent']
+        if event['type'] not in ('accept', 'reject', 'resonance', 'compare', 'mood', 'refine') or not isinstance(intent, dict):
+            raise InvalidEvent('intent')
+        event['intent'] = {}
+        for name in ('themes', 'artists'):
+            values = intent.get(name, [])
+            if (not isinstance(values, list) or len(values) > 5
+                    or any(not isinstance(v, str) or not v.strip() or len(v) > 80 for v in values)):
+                raise InvalidEvent('intent')
+            event['intent'][name] = [v.strip() for v in values]
 
     resonance = body.get('resonance')
     if resonance is not None:
@@ -172,6 +195,8 @@ def reward_for(event):
         if listened < SKIP_MS:
             return REWARD['skip'], 'skip'
         return 0.0, 'play'
+    if kind == 'compare':
+        return COMPARISON_SCORES[0], kind
     return REWARD.get(kind, 0.0), kind
 
 
@@ -208,6 +233,16 @@ def apply_contract(target, event, reward):
     if kind == 'forget':
         if 'artist_id' in event:
             target.setdefault('artist_scores', {}).pop(event['artist_id'], None)
+        return
+    if kind == 'compare':
+        scores = target.setdefault('track_scores', {})
+        for track, change in zip((event['track_id'], event['other_track_id']), COMPARISON_SCORES):
+            scores[track] = round(scores.get(track, 0.0) + change, 3)
+        artists = event.get('artist_id'), event.get('other_artist_id')
+        if artists[0] and artists[1] and artists[0] != artists[1]:
+            scores = target.setdefault('artist_scores', {})
+            for artist, change in zip(artists, COMPARISON_SCORES):
+                scores[artist] = round(clamp(scores.get(artist, 0.0) + change, -3.0, 3.0), 3)
         return
     if kind not in SCORED_TYPES:
         return
@@ -293,7 +328,8 @@ def apply_event(profile, event, at):
         if event.get('artist') and kind in ('accept', 'reject'):
             _remember_artist(profile, event['artist'], 'liked' if reward > 0 else 'rejected')
 
-    logged = {k: event[k] for k in ('track_id', 'track_title', 'artist', 'artist_id', 'resonance_id', 'source', 'note')
+    logged = {k: event[k] for k in ('track_id', 'other_track_id', 'other_artist_id', 'track_title',
+                                   'artist', 'artist_id', 'resonance_id', 'source', 'note')
               if k in event}
     profile['events'].append({'type': effective, 'reward': reward, 'at': at, **logged})
     profile['events'] = profile['events'][-MAX_EVENTS:]
@@ -375,6 +411,15 @@ def register_learning(app, *, now, error, store):
         if hasattr(g.session, 'profile'):
             with g.session.lock:  # What /recommendations reads on its next call.
                 apply_contract(g.session.profile, event, reward)
+                if 'intent' in event:
+                    g.session.profile.update({name: values for name, values in event['intent'].items() if values})
+                if 'mood' in event and event['mood'].get('energy') is not None:
+                    energy = event['mood']['energy']
+                    g.session.profile['mood'] = 'calme' if energy < .38 else 'énergique' if energy > .62 else 'neutre'
+        if 'intent' in event:
+            app.logger.info('Discovery feedback type=%s track=%s compared=%s energy=%s',
+                            effective, event.get('track_id'), event.get('other_track_id'),
+                            event.get('mood', {}).get('energy') is not None)
         return jsonify(reward=reward, type=effective, profile=snapshot)
 
     @app.get('/profile')
@@ -393,7 +438,7 @@ def register_learning(app, *, now, error, store):
             snapshot = view(store.get())
         if hasattr(g.session, 'profile'):
             with g.session.lock:
-                for key in ('track_scores', 'artist_scores', 'exclude'):
+                for key in ('track_scores', 'artist_scores', 'exclude', 'themes', 'artists', 'mood'):
                     g.session.profile.pop(key, None)
         return jsonify(snapshot)
 

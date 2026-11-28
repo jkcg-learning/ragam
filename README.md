@@ -1,6 +1,6 @@
 # Unaite × Deezer — starter Python
 
-Une application locale pour démarrer votre prototype : connexion Deezer avec OAuth et PKCE, requêtes GraphQL via Pipe et lecteur audio facultatif. Python 3.10 ou plus récent suffit pour le serveur. Node.js 22.18 ou plus récent et npm sont nécessaires uniquement pour installer le Player SDK.
+Une application locale pour démarrer votre prototype : connexion Deezer avec OAuth et PKCE, requêtes GraphQL via Pipe et lecteur audio facultatif. Python 3.10 ou plus récent suffit pour le serveur. Node.js 22.18 ou plus récent et npm servent à construire le client vocal et à installer le Player SDK facultatif.
 
 ## Démarrer
 
@@ -31,6 +31,14 @@ Ouvrez [http://localhost:3000](http://localhost:3000). Le nom `localhost` et le 
 
 Cliquez sur la connexion Deezer, autorisez votre application, puis lancez une recherche dans l'interface. Pour adapter les requêtes GraphQL, modifiez `public/app.js`. Les droits du compte et les autorisations accordées à l'application déterminent les données et la lecture disponibles.
 
+### Voix en direct dans Ragam
+
+Pour [Ragam](http://localhost:3000/ragam/), installez le client WebRTC et construisez le module navigateur avec `npm ci && npm run build:voice` avant d'installer le SDK Deezer facultatif. Activez `RAGAM_LIVE_VOICE=1` et définissez un `VOICE_SERVICE_TOKEN` dédié (16 caractères minimum) dans `.env`. Démarrez le [service Pipecat](https://github.com/prateek-hobby/deezer-hackathon) sur `127.0.0.1:7861` dans son environnement Python avec le même jeton. Les identifiants Gradium et LLM de cette conversation appartiennent au service Pipecat.
+
+Connectez-vous à Deezer, choisissez un morceau et cliquez sur le micro. Le micro reste ouvert pendant les changements de morceau. Cliquez sur **End voice** ou appuyez sur Échap pour le fermer. Le morceau reste en lecture à volume réduit pendant la conversation, puis retrouve son volume après la réponse. En cas de panne du service vocal, la lecture reste disponible. Les anciens parcours de test vocal sont accessibles séparément.
+
+Pour vérifier le parcours de découverte, suivez le [test d'acceptation manuel](docs/DISCOVERY_ACCEPTANCE.md).
+
 ## Lecteur audio facultatif
 
 La connexion et les requêtes Pipe fonctionnent sans le SDK. Le paquet privé `@deezer/sdk-player` doit être installé séparément depuis le registre officiel Deezer, avec les accès JFrog fournis pendant l'événement. Exportez votre jeton dans la variable d'environnement `JFROG_TOKEN` de votre terminal, puis lancez :
@@ -39,7 +47,7 @@ La connexion et les requêtes Pipe fonctionnent sans le SDK. Le paquet privé `@
 npm run sdk:install
 ```
 
-Le fichier `.env` contient uniquement les identifiants client et application ; le jeton JFrog reste dans l'environnement du terminal. Ne le copiez jamais dans le code, le README ou un dépôt. Le serveur expose uniquement le fichier UMD installé du lecteur à `/sdk-player.js`. Le paquet privé n'est pas redistribué dans ce dépôt ou ses archives.
+Renseignez les identifiants Deezer dans `.env` et gardez le jeton JFrog dans l'environnement du terminal. Ne copiez jamais ce jeton dans le code, le README ou un dépôt. Le serveur expose uniquement le fichier UMD installé du lecteur à `/sdk-player.js`. Le paquet privé n'est pas redistribué dans ce dépôt ou ses archives.
 
 ## Adapter le prototype
 
