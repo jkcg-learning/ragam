@@ -35,10 +35,16 @@ MAX_CHAT_TURNS = 20
 CHAT_SYSTEM = (
     'You are a music companion listening with the user. The conversation lasts for the whole '
     'signed-in session and may cover several tracks. Each user message names the track playing. '
-    'Reply in the user\'s language, in two or three sentences about that music. Also extract what '
-    'the listener likes or dislikes across the whole conversation. Return one JSON object with keys '
-    'reply and preferences. preferences has sentiment (like, dislike, neutral, or mixed), mood '
-    '(short string or null), artists (array of names), and notes (one short sentence).'
+    'That title, id, and artist are the only track facts. Anything else is your interpretation: '
+    'keep the two apart in the reply, and never state an interpretation as a fact. Never quote '
+    'lyrics. Talking about a theme is fine. Reply in the user\'s language, in two or three '
+    'sentences. Also extract what the listener likes or dislikes across the whole conversation. '
+    'Return one JSON object with keys reply, preferences, resonance, and search. preferences has '
+    'sentiment (like, dislike, neutral, or mixed), mood (short string or null), artists (array of '
+    'names), and notes (one short sentence). resonance has theme (short phrase), aspect (lyrical, '
+    'musical, or emotional), scope (lasting or session), and listener_words (a short quote of the '
+    'listener, never lyrics). search has themes (one to three short phrases a catalogue can search, '
+    'at most 60 characters each, no lyrics) and artists (up to five names to look up).'
 )
 
 
@@ -128,8 +134,19 @@ def track_line(track, text):
     return f"Playing id {track['id']}: {track['title']}{artist}.\n{text}"
 
 
+def name_list(values, limit, item_limit):
+    if not isinstance(values, list) or len(values) > limit:
+        return None
+    names = []
+    for value in values:
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > item_limit:
+            return None
+        names.append(value.strip())
+    return names
+
+
 def interpret_chat(raw):
-    """Accept only the agreed reply and preference shape. Drop anything else."""
+    """Accept only the agreed reply, preference, and search shape. Drop anything else."""
     if not isinstance(raw, (bytes, bytearray)) or len(raw) > MAX_RESPONSE:
         return None
     try:
@@ -148,25 +165,38 @@ def interpret_chat(raw):
     if not isinstance(data, dict):
         return None
     reply, prefs = data.get('reply'), data.get('preferences')
+    resonance, search = data.get('resonance'), data.get('search')
     if not isinstance(reply, str) or not reply.strip() or len(reply) > 2000 or not isinstance(prefs, dict):
         return None
-    sentiment, mood, artists, notes = (prefs.get('sentiment'), prefs.get('mood'),
-                                       prefs.get('artists', []), prefs.get('notes', ''))
-    if sentiment not in ('like', 'dislike', 'neutral', 'mixed'):
+    sentiment, mood = prefs.get('sentiment'), prefs.get('mood')
+    artists, notes = name_list(prefs.get('artists', []), 8, 80), prefs.get('notes', '')
+    if sentiment not in ('like', 'dislike', 'neutral', 'mixed') or artists is None:
         return None
     if mood is not None and (not isinstance(mood, str) or len(mood) > 80):
         return None
-    if (not isinstance(artists, list) or len(artists) > 8
-            or any(not isinstance(name, str) or not name.strip() or len(name) > 80 for name in artists)):
+    if not isinstance(notes, str) or len(notes) > 400 or not isinstance(resonance, dict) or not isinstance(search, dict):
         return None
-    if not isinstance(notes, str) or len(notes) > 400:
+    theme, aspect, scope = resonance.get('theme'), resonance.get('aspect'), resonance.get('scope')
+    listener_words = resonance.get('listener_words', '')
+    themes = name_list(search.get('themes'), 3, 60)
+    ideas = name_list(search.get('artists', []), 5, 80)
+    if (not isinstance(theme, str) or not theme.strip() or len(theme.strip()) > 60
+            or aspect not in ('lyrical', 'musical', 'emotional') or scope not in ('lasting', 'session')
+            or not isinstance(listener_words, str) or len(listener_words) > 200
+            or not themes or ideas is None):
         return None
     return reply.strip(), {
         'sentiment': sentiment,
         'mood': mood.strip() if isinstance(mood, str) and mood.strip() else None,
-        'artists': [name.strip() for name in artists],
+        'artists': artists,
         'notes': notes.strip(),
-    }
+    }, {
+        'id': secrets.token_urlsafe(8),
+        'theme': theme.strip(),
+        'aspect': aspect,
+        'scope': scope,
+        'listener_words': listener_words.strip(),
+    }, {'themes': themes, 'artists': ideas}
 
 
 def load_env(path):
@@ -541,30 +571,33 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
                 return error('invalid_request', 400)
             text, track = parsed
             content = track_line(track, text)
-            messages = [{'role': 'system', 'content': CHAT_SYSTEM}]
-            messages.extend({'role': item['role'], 'content': item['content']} for item in session.chat)
-            messages.append({'role': 'user', 'content': content})
-            try:
-                status, raw = llm_transport(llm_url, {
-                    'model': llm_model, 'temperature': 0.2,
-                    'response_format': {'type': 'json_object'}, 'messages': messages,
-                }, {'Authorization': 'Bearer ' + llm_key})
-                if status != 200:
-                    raise UpstreamError()
-                interpreted = interpret_chat(raw)
-                if interpreted is None:
-                    raise UpstreamError()
-            except UpstreamError:
-                return error('llm_failed', 502)
-            if not active(session):
+            history = list(session.chat)
+            generation = session.generation
+        messages = [{'role': 'system', 'content': CHAT_SYSTEM}]
+        messages.extend({'role': item['role'], 'content': item['content']} for item in history)
+        messages.append({'role': 'user', 'content': content})
+        try:
+            status, raw = llm_transport(llm_url, {
+                'model': llm_model, 'temperature': 0.2,
+                'response_format': {'type': 'json_object'}, 'messages': messages,
+            }, {'Authorization': 'Bearer ' + llm_key})
+            if status != 200:
+                raise UpstreamError()
+            interpreted = interpret_chat(raw)
+            if interpreted is None:
+                raise UpstreamError()
+        except UpstreamError:
+            return error('llm_failed', 502)
+        reply, preferences, resonance, search = interpreted
+        with session.lock:
+            if not active(session) or session.generation != generation:
                 return error('login_required', 401)
-            reply, preferences = interpreted
             session.chat.append({'role': 'user', 'text': text, 'content': content})
             session.chat.append({'role': 'assistant', 'text': reply, 'content': reply})
             while len(session.chat) > MAX_CHAT_TURNS:
                 del session.chat[:2]
-            return jsonify(reply=reply, preferences=preferences,
-                           turns=[{'role': item['role'], 'text': item['text']} for item in session.chat])
+            turns = [{'role': item['role'], 'text': item['text']} for item in session.chat]
+        return jsonify(reply=reply, preferences=preferences, resonance=resonance, search=search, turns=turns)
 
     @app.post('/logout')
     def logout():
