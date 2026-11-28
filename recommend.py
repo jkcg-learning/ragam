@@ -11,8 +11,11 @@ Session profile contract (filled by /feedback and /chat):
         'exclude': ['<track id>', ...],          # already played or rejected
     }
 """
+import math
 import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 
 from catalog import CatalogError
 
@@ -27,6 +30,31 @@ chanson chansons truc bien très plus moins peu fait faire mettre mets met peux 
 i me my you your the a an and or of to in on for with is are be it this that some something want would like listen
 music song songs track tracks play please just really
 '''.split())
+
+
+def _norm(name):
+    name = unicodedata.normalize('NFKD', str(name).casefold())
+    return ''.join(ch for ch in name if ch.isalnum())
+
+
+def best_artist(name, results, min_similarity=0.6):
+    """Pick the catalogue artist a (possibly misheard) name most likely means.
+
+    Similarity of the spelling counts most; popularity breaks near-ties, so
+    'Stromay' resolves to Stromae (3.5 M fans) rather than a 3-fan 'Stromay'.
+    """
+    target, best, best_score = _norm(name), None, 0.0
+    for artist in results:
+        if not isinstance(artist, dict) or 'id' not in artist or not artist.get('name'):
+            continue
+        similarity = SequenceMatcher(None, target, _norm(artist['name'])).ratio()
+        if similarity < min_similarity:
+            continue
+        fans = artist.get('nb_fan') if isinstance(artist.get('nb_fan'), int) else 0
+        score = 0.75 * similarity + 0.25 * min(1.0, math.log10(fans + 1) / 7)
+        if score > best_score:
+            best, best_score = artist, score
+    return best
 
 
 def clean_themes(themes):
@@ -64,7 +92,10 @@ def _track_view(track):
 
 
 def _reason_text(view, hits, discovery, seed_genres, suggested=None):
-    parts = [f'artiste évoqué dans la conversation ({suggested}), retrouvé dans le catalogue Deezer'] if suggested else []
+    parts = []
+    if suggested:
+        said = '' if _norm(suggested['said']) == _norm(suggested['name']) else f'« {suggested["said"]} », '
+        parts.append(f'artiste évoqué dans la conversation ({said}retrouvé comme {suggested["name"]} dans le catalogue Deezer)')
     for theme, playlists in hits.items():
         names = list(dict.fromkeys(p['title'].strip() for p in playlists))
         titles = ', '.join(f'« {n} »' for n in names[:3]) + (f' et {len(names) - 3} autre(s)' if len(names) > 3 else '')
@@ -136,30 +167,29 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
                     hits.append(ref)
 
         def verify_artist(name):
-            """Exact artist name in the catalogue, then that artist's most played readable track."""
+            """Closest catalogue artist (tolerates misheard spellings), then its most played readable track."""
             try:
-                match = next((a for a in catalog.search_artists(name, 5)
-                              if isinstance(a, dict) and 'id' in a and str(a.get('name', '')).casefold() == name.casefold()), None)
+                match = best_artist(name, catalog.search_artists(name, 5))
                 tracks = catalog.artist_top(match['id'], 5) if match else []
             except CatalogError:
-                return name, None
-            for track in tracks:
-                if isinstance(track, dict) and 'id' in track and track.get('readable') is not False:
-                    return name, track
-            return name, None
+                return name, None, None
+            track = next((t for t in tracks if isinstance(t, dict) and 'id' in t and t.get('readable') is not False), None)
+            return name, match, track
 
-        verified = {}
-        for name, track in pool.map(verify_artist, artists):
-            verified[name] = str(track['id']) if track else None
+        verified, suggested_by_artist = {}, {}
+        for name, match, track in pool.map(verify_artist, artists):
+            verified[name] = {'name': name, 'resolved': match['name'] if match else None,
+                              'track_id': str(track['id']) if track else None}
             if track is None:
                 warnings.append(f'artist_not_found:{name}')
-            elif str(track['id']) not in excluded:
+                continue
+            suggested_by_artist[str(match['id'])] = {'said': name, 'name': match['name']}
+            if str(track['id']) not in excluded:
                 candidates.setdefault(str(track['id']), {'track': track, 'hits': {}})
-        names = {n.casefold(): n for n, tid in verified.items() if tid}
         for entry in candidates.values():
-            artist_name = (entry['track'].get('artist') or {}).get('name', '').casefold()
-            if artist_name in names:
-                entry['suggested'] = (entry['track'].get('artist') or {}).get('name')
+            artist_id = str((entry['track'].get('artist') or {}).get('id', ''))
+            if artist_id in suggested_by_artist:
+                entry['suggested'] = suggested_by_artist[artist_id]
 
         track_scores = profile.get('track_scores', {})
         artist_scores = profile.get('artist_scores', {})
@@ -194,7 +224,7 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         view.update(discovery=discovery, score=round(score, 3), reason={
             'text': _reason_text(view, entry['hits'], discovery, seed_genres, entry.get('suggested')),
             'themes': [{'theme': t, 'playlists': ps} for t, ps in entry['hits'].items()],
-            'suggested_artist': entry.get('suggested')})
+            'suggested_artist': (entry.get('suggested') or {}).get('name')})
         results.append(view)
     results.sort(key=lambda v: v['score'], reverse=True)
 
@@ -208,4 +238,4 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         if len(picked) >= limit:
             break
     return {'themes': list(weights), 'seed': seed, 'tracks': picked, 'warnings': warnings,
-            'artists': [{'name': n, 'track_id': tid} for n, tid in verified.items()]}
+            'artists': list(verified.values())}

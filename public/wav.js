@@ -28,7 +28,11 @@ window.WavRecorder = (() => {
     return new Blob([buffer], {type: 'audio/wav'});
   }
 
+  const TAIL_MS = 400;  // Keep recording briefly after the click so the last word is not cut.
+
   async function start() {
+    // Music playing in the page leaks into the mic and garbles the transcript.
+    document.querySelectorAll('audio, video').forEach(media => media.pause());
     const stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true}});
     const context = new AudioContext();
     const source = context.createMediaStreamSource(stream);
@@ -40,14 +44,16 @@ window.WavRecorder = (() => {
     return {
       stop() {
         if (!stopped) {
-          source.disconnect(); node.disconnect(); stream.getTracks().forEach(t => t.stop());
-          const blob = encode(downsample(chunks, context.sampleRate));
-          stopped = context.close().then(() => blob);
+          stopped = new Promise(resolve => setTimeout(resolve, TAIL_MS)).then(() => {
+            source.disconnect(); node.disconnect(); stream.getTracks().forEach(t => t.stop());
+            const blob = encode(downsample(chunks, context.sampleRate));
+            return context.close().then(() => blob);
+          });
         }
         return stopped;
       },
     };
   }
 
-  return {start};
+  return {start, _internals: {downsample, encode}};  // _internals: for tests only.
 })();

@@ -137,9 +137,13 @@ def track_line(track, text, voice_mood=None):
     artist = f", artist {track['artist']}" if track['artist'] else ''
     line = f"Playing id {track['id']}: {track['title']}{artist}."
     if voice_mood:
+        # voice_mood is only sent for spoken messages, so it also marks speech-to-text input.
         # A weak acoustic hint (loudness, pitch, pace), never an emotion; the listener's words win.
         line += (f"\nVoice: {VOICE_MOODS[voice_mood]} (acoustic measure, not an emotion; "
-                 "if it contradicts the listener's words, the words win).")
+                 "if it contradicts the listener's words, the words win)."
+                 "\nThe message below was transcribed from speech: artist and title names may be "
+                 "misheard phonetically (e.g. 'Crew Angbin' for Khruangbin). Infer the intended name "
+                 "from context and spell it correctly in search.artists.")
     return f"{line}\n{text}"
 
 
@@ -264,6 +268,8 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     if not re.fullmatch(r'\S{1,100}', llm_model):
         llm_model = ''
     llm_ready = bool(llm_url and llm_key and llm_model)
+    # Local testing only: /chat without a Deezer login. Off unless DEV_NO_AUTH=1 is set.
+    dev_no_auth = settings.get('DEV_NO_AUTH', '').strip() == '1'
     app = Flask(__name__, static_folder=None)
     app.config['MAX_CONTENT_LENGTH'] = 65536
     sessions = {}
@@ -559,6 +565,20 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
         except voice.VoiceError as exc:
             return error(str(exc), 502)
 
+    @app.get('/catalog/search')
+    def catalog_search():
+        """Track search on the public Simple API, no Deezer login needed."""
+        query = ' '.join(request.args.get('q', '').split())[:120]
+        if not query:
+            return error('invalid_query', 400)
+        try:
+            tracks = catalog.search_tracks(query, 8)
+        except CatalogError:
+            return error('catalog_failed', 502)
+        return jsonify(tracks=[{'id': str(t['id']), 'title': t.get('title', ''),
+                                'artist': (t.get('artist') or {}).get('name', ''), 'preview': t.get('preview') or None}
+                               for t in tracks if isinstance(t, dict) and 'id' in t])
+
     @app.get('/recommendations')
     def recommendations():
         """?themes=a,b (or ?q=free text, else the last /chat search) [&artists=a,b&seed=<track id>
@@ -594,7 +614,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     def chat():
         session = g.session
         with session.lock:
-            failure = ensure_token(session)
+            failure = None if dev_no_auth else ensure_token(session)
             if failure is not None:
                 return failure
             if not llm_ready:

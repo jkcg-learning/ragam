@@ -232,6 +232,7 @@ let recording = null;
 $('chat-talk').onclick = async () => {
   if (!recording) {
     if (talking || !trackPayload()) return;
+    if (player) player.pause();  // The music would leak into the mic.
     try {recording = await WavRecorder.start();} catch {fail(new Error('mic_denied')); return;}
     $('chat-talk').textContent = 'Envoyer la voix';
     $('chat-send').disabled = true;
