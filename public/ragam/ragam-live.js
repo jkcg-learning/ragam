@@ -89,11 +89,11 @@
     return {id: String(t.id), title: t.title, artist: t.artist?.name || '', artistId: String(t.artist?.id || ''),
       genres: t.genres || [], cover: t.album?.cover || null, preview: t.preview || null,
       discovery: !!t.discovery, reason: t.reason || {themes: []},
-      source: t.reason?.goes_with?.source === 'trackmix' ? 'mix' : t.reason?.suggested_artist ? 'artist' : 'playlist'};
+      source: t.reason?.arm || (t.reason?.suggested_artist ? 'artist' : 'playlist')};
   }
   function trackFields(t) {
     return {track_id: t.id && /^\d+$/.test(t.id) ? t.id : '', artist_id: t.artistId && /^\d+$/.test(t.artistId) ? t.artistId : '',
-      track_title: t.title, artist: t.artist, source: t.source};
+      track_title: t.title, artist: t.artist, source: t.source, discovery: t.discovery || undefined};
   }
   const moodLabel = (energy) => energy == null ? 'neutral' : energy < 0.38 ? 'calm' : energy > 0.62 ? 'energetic' : 'neutral';
   function toProfile(p) {
@@ -101,6 +101,7 @@
       resonances: (p.resonances || []).map((r) => ({theme: r.theme, aspect: r.aspect, weight: r.weight})),
       sources: {playlist: p.sources?.playlist ?? 1, artist: p.sources?.artist ?? 1},
       exploration: p.exploration ?? 0.5,
+      bandit: p.summary?.bandit || null,
       artists: p.artists || {liked: [], rejected: []},
       mood: {history: (p.mood?.history || []).filter((h) => h.energy != null)
         .map((h) => ({label: moodLabel(h.energy), energy: h.energy}))},

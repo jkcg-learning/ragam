@@ -96,6 +96,10 @@ Les POST exigent l'origine et le jeton CSRF, comme les autres routes. L'humeur v
 
 `/recommendations?seed=<id Deezer>` ajoute les morceaux qui partagent le plus de playlists avec le morceau en cours. Mesuré hors ligne : +47 % par rapport au thème seul. Il faut un index construit à partir du dataset du challenge, rangé dans `data/cooc/` et jamais commité : `python cooc.py build --playlist-files 1`, puis redémarrer le serveur. Sans index, rien ne change. Détails et chiffres : [docs/COOCCURRENCE.md](docs/COOCCURRENCE.md).
 
+## Apprendre quelle stratégie marche (bandit, échantillonnage de Thompson)
+
+Chaque recommandation porte `reason.arm` (`playlist`, `mix`, `artist`), la stratégie qui l'a trouvée. Les réactions envoyées à `/feedback` font monter ou baisser cette stratégie, et `/recommendations` tire un poids par stratégie à chaque appel. Sans réaction, le classement ne change pas. Mesuré hors ligne : +5 %, à la limite de la significativité. C'est surtout de l'adaptation et de l'explication. Détails : [docs/BANDIT.md](docs/BANDIT.md).
+
 ## GraphQL Playground
 
 Après la connexion dans la sample app, ouvrez [localhost:3000/playground](http://localhost:3000/playground). L’éditeur utilise la même session OAuth et le relais local : aucun jeton à copier. Choisissez un exemple (profil, artistes, permissions ou introspection), modifiez la requête et ses variables JSON, puis cliquez sur **Exécuter**. La réponse complète affiche aussi les erreurs GraphQL et le statut HTTP. Une seule opération est prise en charge par requête. L’introspection peut être refusée selon les droits de l’API.

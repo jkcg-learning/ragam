@@ -21,6 +21,8 @@ import threading
 
 from flask import g, jsonify, request
 
+import bandit
+
 # playlist: theme playlists (recommend.py today); artist: LLM-suggested artists verified
 # in the catalogue (recommend.py today); theme / mix / related / llm: GraphQL routes
 # from SCHEMA_NOTES.md (tracksByLyrics, trackMix, relatedArtist, other LLM ideas).
@@ -55,6 +57,7 @@ def empty_profile():
         'artists': {'liked': [], 'rejected': []},
         'track_scores': {},
         'artist_scores': {},
+        'bandit': {},  # Thompson sampling state per strategy, see bandit.py
         'exclude': [],
         'events': [],
         'updated_at': None,
@@ -125,6 +128,10 @@ def parse_event(body):
     event['listened_ms'] = _number(body, 'listened_ms')
     event['duration_ms'] = _number(body, 'duration_ms')
     event['note'] = _text(body, 'note')
+    if body.get('discovery') is not None:
+        if not isinstance(body['discovery'], bool):
+            raise InvalidEvent('discovery')
+        event['discovery'] = body['discovery'] or None
 
     resonance = body.get('resonance')
     if resonance is not None:
@@ -222,6 +229,11 @@ def apply_contract(target, event, reward):
     if artist_id and reward:
         scores = target.setdefault('artist_scores', {})
         scores[artist_id] = round(clamp(scores.get(artist_id, 0.0) + reward, -3.0, 3.0), 3)
+    if reward:  # Bandit: the strategy that found the track, and discovery if it was a cross-genre pick.
+        state = target.setdefault('bandit', {})
+        bandit.update(state, event.get('source'), reward > 0)
+        if event.get('discovery'):
+            bandit.update(state, 'discovery', reward > 0)
 
 
 def sync_session(session_profile, profile):
@@ -232,6 +244,8 @@ def sync_session(session_profile, profile):
             target.setdefault(item, score)
     exclude = session_profile.setdefault('exclude', [])
     exclude.extend(t for t in profile['exclude'] if t not in exclude)
+    if profile.get('bandit') and not session_profile.get('bandit'):
+        session_profile['bandit'] = copy.deepcopy(profile['bandit'])
 
 
 def apply_event(profile, event, at):
@@ -310,7 +324,8 @@ def summary(profile):
     return {'counts': counts,
             'top_resonances': [{'id': r['id'], 'theme': r['theme'], 'weight': r['weight']} for r in top],
             'best_source': best_source,
-            'mood_points': len(profile['mood']['history'])}
+            'mood_points': len(profile['mood']['history']),
+            'bandit': bandit.view(profile['bandit'])}
 
 
 class ProfileStore:
@@ -333,7 +348,7 @@ class ProfileStore:
     def contract_snapshot(self):
         with self.lock:
             profile = self.get()
-            return copy.deepcopy({k: profile[k] for k in ('track_scores', 'artist_scores', 'exclude')})
+            return copy.deepcopy({k: profile[k] for k in ('track_scores', 'artist_scores', 'exclude', 'bandit')})
 
     def sync_into(self, session):
         """Copy persistent scores into a live session profile. Takes the two locks in turn, never nested."""
@@ -393,7 +408,7 @@ def register_learning(app, *, now, error, store):
             snapshot = view(store.get())
         if hasattr(g.session, 'profile'):
             with g.session.lock:
-                for key in ('track_scores', 'artist_scores', 'exclude'):
+                for key in ('track_scores', 'artist_scores', 'exclude', 'bandit'):
                     g.session.profile.pop(key, None)
         return jsonify(snapshot)
 

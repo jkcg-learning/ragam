@@ -17,6 +17,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 
+import bandit
 from catalog import CatalogError
 from cooc import norm_artist as _norm_artist, norm_title as _norm_title
 
@@ -120,17 +121,22 @@ MAX_NEIGHBORS = 8       # neighbours matched to Deezer per request (each costs o
 
 
 def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False, profile=None,
-              limit=10, playlists_per_theme=4, workers=8, artists=None, neighbors=None):
+              limit=10, playlists_per_theme=4, workers=8, artists=None, neighbors=None, rng=None):
     """artists: names proposed by the LLM. Only those the catalogue returns are used.
 
     neighbors: optional callable(seed_view) -> {'source': 'dataset' | 'trackmix', 'with': seed title,
     'total': playlists holding the seed or None, 'tracks': [{'title', 'artist', 'id' (Deezer id or None),
     'count' or None}]}, most related first. It adds "tracks that go with the track playing", the signal
     that scored best offline (docs/RECOMMENDATION_EVAL.md). Tracks without a Deezer id are matched by
-    search on title + artist; unmatched ones are dropped, never shown."""
+    search on title + artist; unmatched ones are dropped, never shown.
+
+    profile['bandit'] (bandit.py, filled by /feedback): one Thompson draw per request scales each
+    strategy's part of the score. Without feedback the draw is skipped and the ranking is unchanged.
+    Each track's `reason.arm` names the strategy credited when the listener reacts to it."""
     themes = clean_themes(themes)
     artists = [a.replace('"', '') for a in clean_themes(artists)]
     profile = profile or {}
+    arm_weight = bandit.multipliers(profile.get('bandit'), rng)
     weights = {t: 1.0 for t in themes}
     if mood in MOOD_QUERIES and MOOD_QUERIES[mood].lower() not in {t.lower() for t in themes}:
         weights[MOOD_QUERIES[mood]] = 0.5
@@ -252,15 +258,24 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         track_scores = profile.get('track_scores', {})
         artist_scores = profile.get('artist_scores', {})
 
-        def base_score(entry):
+        def parts(entry):
+            """Score contributed by each strategy (bandit arm), before the bandit's weights."""
             hits = entry['hits']
-            score = sum(weights[t] * len(ps) / max(1, len(found[t])) for t, ps in hits.items())
-            score += 0.25 * max(0, len([t for t in hits if weights[t] == 1.0]) - 1)
+            playlist = sum(weights[t] * len(ps) / max(1, len(found[t])) for t, ps in hits.items())
+            playlist += 0.25 * max(0, len([t for t in hits if weights[t] == 1.0]) - 1)
+            return {'playlist': playlist,
+                    'mix': NEIGHBOR_WEIGHT * (entry['near']['weight'] if entry.get('near') else 0),
+                    'artist': 0.6 if entry.get('suggested') else 0}
+
+        def base_score(entry):
             artist_id = str((entry['track'].get('artist') or {}).get('id', ''))
-            score += float(track_scores.get(str(entry['track']['id']), 0))
+            score = float(track_scores.get(str(entry['track']['id']), 0))
             score += 0.5 * float(artist_scores.get(artist_id, 0))
-            score += NEIGHBOR_WEIGHT * (entry['near']['weight'] if entry.get('near') else 0)
-            return score + (0.6 if entry.get('suggested') else 0)
+            return score + sum(arm_weight[arm] * value for arm, value in parts(entry).items())
+
+        def arm_of(entry):
+            contributed = parts(entry)
+            return max(contributed, key=contributed.get) if any(contributed.values()) else 'playlist'
 
         ranked = sorted(candidates.values(), key=base_score, reverse=True)[:limit * 2]
 
@@ -279,13 +294,13 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         discovery = bool(seed_genres and view['genres'] and not set(view['genres']) & set(seed_genres))
         if discover and seed and view['artist']['id'] == seed['artist']['id']:
             continue
-        score = base_score(entry) + (0.3 if discover and discovery else 0)
+        score = base_score(entry) + (0.3 * arm_weight['discovery'] if discover and discovery else 0)
         view.update(discovery=discovery, score=round(score, 3), reason={
             'text': _reason_text(view, entry['hits'], discovery, seed_genres, entry.get('suggested'), entry.get('near')),
             'themes': [{'theme': t, 'playlists': ps} for t, ps in entry['hits'].items()],
             'suggested_artist': (entry.get('suggested') or {}).get('name'),
             'suggested_as_heard': (entry.get('suggested') or {}).get('said'),
-            'goes_with': entry.get('near')})
+            'goes_with': entry.get('near'), 'arm': arm_of(entry)})
         results.append(view)
     results.sort(key=lambda v: v['score'], reverse=True)
 
@@ -299,4 +314,5 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         if len(picked) >= limit:
             break
     return {'themes': list(weights), 'seed': seed, 'tracks': picked, 'warnings': warnings,
-            'artists': list(verified.values()), 'goes_with': near_info}
+            'artists': list(verified.values()), 'goes_with': near_info,
+            'bandit': arm_weight if bandit.active(profile.get('bandit')) else None}

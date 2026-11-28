@@ -594,8 +594,18 @@
     prevWeights = Object.fromEntries(list.map((r) => [r.theme, r.weight]));
 
     const src = profile.sources || {}, sl = $('pSources'); sl.textContent = '';
-    sl.append(row('Theme playlists', '', (src.playlist || 0) / 3, (src.playlist || 0).toFixed(1), 'playlist'));
-    sl.append(row('Artists you mentioned', '', (src.artist || 0) / 3, (src.artist || 0).toFixed(1), 'artist'));
+    if (profile.bandit) {  // Thompson sampling (bandit.py): lift 1 = average, the bar is full at x2
+      const arms = [['playlist', 'Theme playlists', 'playlist'], ['mix', 'Goes with the track playing', 'artist'],
+        ['artist', 'Artists you mentioned', 'artist'], ['discovery', 'Discoveries', 'playlist']];
+      for (const [key, label, cls] of arms) {
+        const b = profile.bandit[key] || {kept: 0, dropped: 0, lift: 1};
+        const seen = b.kept + b.dropped;
+        sl.append(row(label, seen ? `${b.kept} kept · ${b.dropped} dropped` : 'no reaction yet', b.lift / 2, `×${b.lift.toFixed(1)}`, cls));
+      }
+    } else {
+      sl.append(row('Theme playlists', '', (src.playlist || 0) / 3, (src.playlist || 0).toFixed(1), 'playlist'));
+      sl.append(row('Artists you mentioned', '', (src.artist || 0) / 3, (src.artist || 0).toFixed(1), 'artist'));
+    }
 
     $('pExploration').style.left = `${clamp(1 - (profile.exploration ?? 0.5), 0, 1) * 100}%`; // 1 = adventurous → left (lesser-known)
 

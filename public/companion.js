@@ -161,7 +161,7 @@ function setCurrent(track) {
 let previewTrack = null;     // track whose preview is playing, for the implicit play event
 function trackFields(track) {
   return {track_id: String(track.id), artist_id: String(track.artistId || ''), track_title: track.title,
-    artist: track.artist, source: track.source};
+    artist: track.artist, source: track.source, discovery: track.discovery || undefined};
 }
 function feedback(event) {
   const body = Object.fromEntries(Object.entries(event).filter(([, v]) => v !== '' && v !== undefined && v !== null));
@@ -418,7 +418,8 @@ function pickCard(track) {
   const actions = el('div', 'pick-actions');
   // Flat shape shared with the search results; source tells /feedback which retrieval found it.
   const flat = {id: track.id, title: track.title, artist: track.artist.name, artistId: track.artist.id,
-    cover: track.album?.cover, preview: track.preview, source: track.reason.goes_with?.source === 'trackmix' ? 'mix' : track.reason.suggested_artist ? 'artist' : 'playlist'};
+    cover: track.album?.cover, preview: track.preview, discovery: !!track.discovery,
+    source: track.reason.arm || (track.reason.suggested_artist ? 'artist' : 'playlist')};
   if (track.preview) {
     const play = iconButton('play', 'Play preview', 'Preview');
     play.onclick = () => playPreview(track.preview, track.id, play, flat);
