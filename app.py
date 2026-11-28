@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from catalog import Catalog, CatalogError
@@ -30,6 +31,15 @@ SESSION_TTL = 12 * 3600
 MAX_RESPONSE = 1024 * 1024
 MAX_SESSIONS = 1000
 MAX_VOICE_BODY = 3 * 1024 * 1024
+MAX_CHAT_TURNS = 20
+CHAT_SYSTEM = (
+    'You are a music companion listening with the user. The conversation lasts for the whole '
+    'signed-in session and may cover several tracks. Each user message names the track playing. '
+    'Reply in the user\'s language, in two or three sentences about that music. Also extract what '
+    'the listener likes or dislikes across the whole conversation. Return one JSON object with keys '
+    'reply and preferences. preferences has sentiment (like, dislike, neutral, or mixed), mood '
+    '(short string or null), artists (array of names), and notes (one short sentence).'
+)
 
 
 class UpstreamError(Exception):
@@ -55,6 +65,108 @@ def upstream_transport(url, payload, headers):
         raise UpstreamError() from None
     except Exception:
         raise UpstreamError() from None
+
+
+def configured_setting(value):
+    value = (value or '').strip()
+    if not value or value.startswith('YOUR_'):
+        return ''
+    return value
+
+
+def chat_completions_url(base):
+    """HTTPS chat-completions URL only. Rejects userinfo, fragments, and odd ports."""
+    base = configured_setting(base)
+    if not base:
+        return ''
+    if not base.endswith('/chat/completions'):
+        base = base.rstrip('/') + '/chat/completions'
+    parts = urlsplit(base)
+    if (parts.scheme != 'https' or not parts.hostname or parts.username or parts.password
+            or parts.fragment or parts.port not in (None, 443)):
+        return ''
+    return base
+
+
+def llm_transport(url, payload, headers):
+    """One HTTPS call to the configured chat endpoint. No redirects."""
+    if url != chat_completions_url(url):
+        raise UpstreamError()
+    req = Request(url, data=json.dumps(payload).encode(), method='POST',
+                  headers={'Content-Type': 'application/json', 'Accept': 'application/json',
+                           'User-Agent': 'ragam-chat/1.1', **headers})
+    try:
+        with build_opener(NoRedirect()).open(req, timeout=20) as response:
+            return response.status, response.read(MAX_RESPONSE + 1)
+    except HTTPError as exc:
+        exc.close()
+        raise UpstreamError() from None
+    except Exception:
+        raise UpstreamError() from None
+
+
+def chat_request(body):
+    if not isinstance(body, dict) or set(body) - {'text', 'track'}:
+        return None
+    text, track = body.get('text'), body.get('track')
+    if not isinstance(text, str) or not text.strip() or len(text) > 1000:
+        return None
+    if not isinstance(track, dict) or set(track) - {'id', 'title', 'artist'}:
+        return None
+    track_id, title, artist = track.get('id'), track.get('title'), track.get('artist', '')
+    if not isinstance(track_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', track_id):
+        return None
+    if not isinstance(title, str) or not title.strip() or len(title) > 200:
+        return None
+    if not isinstance(artist, str) or len(artist) > 200:
+        return None
+    return text.strip(), {'id': track_id, 'title': title.strip(), 'artist': artist.strip()}
+
+
+def track_line(track, text):
+    artist = f", artist {track['artist']}" if track['artist'] else ''
+    return f"Playing id {track['id']}: {track['title']}{artist}.\n{text}"
+
+
+def interpret_chat(raw):
+    """Accept only the agreed reply and preference shape. Drop anything else."""
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) > MAX_RESPONSE:
+        return None
+    try:
+        content = json.loads(raw)['choices'][0]['message']['content']
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(content, str):
+        return None
+    start, end = content.find('{'), content.rfind('}')
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(content[start:end + 1])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    reply, prefs = data.get('reply'), data.get('preferences')
+    if not isinstance(reply, str) or not reply.strip() or len(reply) > 2000 or not isinstance(prefs, dict):
+        return None
+    sentiment, mood, artists, notes = (prefs.get('sentiment'), prefs.get('mood'),
+                                       prefs.get('artists', []), prefs.get('notes', ''))
+    if sentiment not in ('like', 'dislike', 'neutral', 'mixed'):
+        return None
+    if mood is not None and (not isinstance(mood, str) or len(mood) > 80):
+        return None
+    if (not isinstance(artists, list) or len(artists) > 8
+            or any(not isinstance(name, str) or not name.strip() or len(name) > 80 for name in artists)):
+        return None
+    if not isinstance(notes, str) or len(notes) > 400:
+        return None
+    return reply.strip(), {
+        'sentiment': sentiment,
+        'mood': mood.strip() if isinstance(mood, str) and mood.strip() else None,
+        'artists': [name.strip() for name in artists],
+        'notes': notes.strip(),
+    }
 
 
 def load_env(path):
@@ -83,20 +195,24 @@ class Session:
     refresh: str = ''
     token_expires: float = 0
     pending: dict | None = None
+    chat: list = field(default_factory=list)
     profile: dict = field(default_factory=dict)  # See recommend.py for the contract.
     lock: threading.RLock = field(default_factory=threading.RLock)
 
 
-def create_app(config=None, *, transport=upstream_transport, media_transport=fetch_media, now=time.time, root=None,
+def create_app(config=None, *, transport=upstream_transport, media_transport=fetch_media,
+               llm_transport=llm_transport, now=time.time, root=None,
                catalog=None, transcribe=voice.gradium_transcribe, speak=voice.gradium_speak):
     root = Path(root) if root is not None else Path(__file__).resolve().parent
     settings = os.environ if config is None else config
-    client_id = settings.get('DEEZER_CLIENT_ID', '').strip()
-    app_id = settings.get('DEEZER_APP_ID', '').strip()
-    if client_id.startswith('YOUR_'):
-        client_id = ''
-    if app_id.startswith('YOUR_'):
-        app_id = ''
+    client_id = configured_setting(settings.get('DEEZER_CLIENT_ID', ''))
+    app_id = configured_setting(settings.get('DEEZER_APP_ID', ''))
+    llm_url = chat_completions_url(settings.get('LLM_BASE_URL', ''))
+    llm_key = configured_setting(settings.get('LLM_API_KEY', ''))
+    llm_model = configured_setting(settings.get('LLM_MODEL', ''))
+    if not re.fullmatch(r'\S{1,100}', llm_model):
+        llm_model = ''
+    llm_ready = bool(llm_url and llm_key and llm_model)
     app = Flask(__name__, static_folder=None)
     app.config['MAX_CONTENT_LENGTH'] = 65536
     sessions = {}
@@ -410,6 +526,45 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
             return error('no_themes', 400)
         except CatalogError:
             return error('catalog_failed', 502)
+
+    @app.post('/chat')
+    def chat():
+        session = g.session
+        with session.lock:
+            failure = ensure_token(session)
+            if failure is not None:
+                return failure
+            if not llm_ready:
+                return error('llm_not_configured', 400)
+            parsed = chat_request(request.get_json(silent=True))
+            if parsed is None:
+                return error('invalid_request', 400)
+            text, track = parsed
+            content = track_line(track, text)
+            messages = [{'role': 'system', 'content': CHAT_SYSTEM}]
+            messages.extend({'role': item['role'], 'content': item['content']} for item in session.chat)
+            messages.append({'role': 'user', 'content': content})
+            try:
+                status, raw = llm_transport(llm_url, {
+                    'model': llm_model, 'temperature': 0.2,
+                    'response_format': {'type': 'json_object'}, 'messages': messages,
+                }, {'Authorization': 'Bearer ' + llm_key})
+                if status != 200:
+                    raise UpstreamError()
+                interpreted = interpret_chat(raw)
+                if interpreted is None:
+                    raise UpstreamError()
+            except UpstreamError:
+                return error('llm_failed', 502)
+            if not active(session):
+                return error('login_required', 401)
+            reply, preferences = interpreted
+            session.chat.append({'role': 'user', 'text': text, 'content': content})
+            session.chat.append({'role': 'assistant', 'text': reply, 'content': reply})
+            while len(session.chat) > MAX_CHAT_TURNS:
+                del session.chat[:2]
+            return jsonify(reply=reply, preferences=preferences,
+                           turns=[{'role': item['role'], 'text': item['text']} for item in session.chat])
 
     @app.post('/logout')
     def logout():
