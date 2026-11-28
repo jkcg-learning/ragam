@@ -1,0 +1,19 @@
+query Introspection {
+  __schema {
+    queryType { name }
+    mutationType { name }
+    types {
+      kind
+      name
+      description
+      fields(includeDeprecated: false) {
+        name
+        description
+        args { name type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } }
+        type { kind name ofType { kind name ofType { kind name ofType { kind name } } } }
+      }
+      inputFields { name type { kind name ofType { kind name ofType { kind name } } } }
+      enumValues(includeDeprecated: false) { name }
+    }
+  }
+}

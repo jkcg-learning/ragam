@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from catalog import Catalog, CatalogError
+from learning import ProfileStore, register_learning
 from media import fetch_media, valid_media
 from recommend import recommend, themes_from_text
 import voice
@@ -286,6 +287,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     guard = threading.RLock()
     sdk = root / 'node_modules/@deezer/sdk-player/build/umd/index.js'
     catalog = catalog or Catalog()
+    learning = ProfileStore(root / 'data/profiles.json')  # /feedback + /profile, see learning.py
 
     def error(name, status):
         return jsonify(error=name), status
@@ -646,6 +648,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
         args = request.args
         profile = {}
         if g.session:
+            learning.sync_into(g.session)  # Saved feedback scores survive a re-login or restart.
             with g.session.lock:  # Deep copy: /chat may update the profile meanwhile.
                 profile = json.loads(json.dumps(g.session.profile))
         themes = [t for raw in args.getlist('themes') for t in raw.split(',')]
@@ -720,6 +723,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
         response.delete_cookie(COOKIE, path='/', httponly=True, samesite='Lax')
         return response
 
+    register_learning(app, now=now, error=error, store=learning)
     return app
 
 
