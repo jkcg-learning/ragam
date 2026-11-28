@@ -92,6 +92,10 @@ Ajoutez `GRADIUM_API_KEY` dans `.env`. `GRADIUM_VOICE_ID` est facultatif : par d
 
 Les POST exigent l'origine et le jeton CSRF, comme les autres routes. L'humeur vient de l'audio (volume, hauteur, débit, pauses) : elle estime l'énergie de la voix, pas une émotion. La dernière humeur est gardée dans la session et ajoute une recherche « calme » ou « énergie », avec un poids réduit. `/feedback` et `/chat` peuvent remplir `session.profile` (`track_scores`, `artist_scores`, `exclude`), lu par `/recommendations` ; le contrat est décrit dans `recommend.py`. Les morceaux et les raisons viennent uniquement de la Simple API Deezer (`api.deezer.com`).
 
+## « Va avec le morceau en cours » (co-occurrence)
+
+`/recommendations?seed=<id Deezer>` ajoute les morceaux qui partagent le plus de playlists avec le morceau en cours. Mesuré hors ligne : +47 % par rapport au thème seul. Il faut un index construit à partir du dataset du challenge, rangé dans `data/cooc/` et jamais commité : `python cooc.py build --playlist-files 1`, puis redémarrer le serveur. Sans index, rien ne change. Détails et chiffres : [docs/COOCCURRENCE.md](docs/COOCCURRENCE.md).
+
 ## GraphQL Playground
 
 Après la connexion dans la sample app, ouvrez [localhost:3000/playground](http://localhost:3000/playground). L’éditeur utilise la même session OAuth et le relais local : aucun jeton à copier. Choisissez un exemple (profil, artistes, permissions ou introspection), modifiez la requête et ses variables JSON, puis cliquez sur **Exécuter**. La réponse complète affiche aussi les erreurs GraphQL et le statut HTTP. Une seule opération est prise en charge par requête. L’introspection peut être refusée selon les droits de l’API.

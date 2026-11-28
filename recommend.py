@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 
 from catalog import CatalogError
+from cooc import norm_artist as _norm_artist, norm_title as _norm_title
 
 MOOD_QUERIES = {'calme': 'calme', 'énergique': 'énergie'}
 MAX_THEMES = 5
@@ -91,8 +92,15 @@ def _track_view(track):
     }
 
 
-def _reason_text(view, hits, discovery, seed_genres, suggested=None):
-    parts = []
+def _neighbor_text(near):
+    if near['source'] == 'dataset':
+        return (f'souvent dans les mêmes playlists que « {near["with"]} » '
+                f'({near["count"]} des {near["total"]} playlists du dataset qui le contiennent)')
+    return f'dans le mix Deezer de « {near["with"]} »'
+
+
+def _reason_text(view, hits, discovery, seed_genres, suggested=None, near=None):
+    parts = [_neighbor_text(near)] if near else []
     if suggested:
         said = '' if _norm(suggested['said']) == _norm(suggested['name']) else f'« {suggested["said"]} », '
         parts.append(f'artiste évoqué dans la conversation ({said}retrouvé comme {suggested["name"]} dans le catalogue Deezer)')
@@ -107,16 +115,26 @@ def _reason_text(view, hits, discovery, seed_genres, suggested=None):
     return text + '.'
 
 
+NEIGHBOR_WEIGHT = 1.0   # a top neighbour weighs like a track found in every playlist of one theme
+MAX_NEIGHBORS = 8       # neighbours matched to Deezer per request (each costs one search call)
+
+
 def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False, profile=None,
-              limit=10, playlists_per_theme=4, workers=8, artists=None):
-    """artists: names proposed by the LLM. Only those the catalogue returns are used."""
+              limit=10, playlists_per_theme=4, workers=8, artists=None, neighbors=None):
+    """artists: names proposed by the LLM. Only those the catalogue returns are used.
+
+    neighbors: optional callable(seed_view) -> {'source': 'dataset' | 'trackmix', 'with': seed title,
+    'total': playlists holding the seed or None, 'tracks': [{'title', 'artist', 'id' (Deezer id or None),
+    'count' or None}]}, most related first. It adds "tracks that go with the track playing", the signal
+    that scored best offline (docs/RECOMMENDATION_EVAL.md). Tracks without a Deezer id are matched by
+    search on title + artist; unmatched ones are dropped, never shown."""
     themes = clean_themes(themes)
     artists = [a.replace('"', '') for a in clean_themes(artists)]
     profile = profile or {}
     weights = {t: 1.0 for t in themes}
     if mood in MOOD_QUERIES and MOOD_QUERIES[mood].lower() not in {t.lower() for t in themes}:
         weights[MOOD_QUERIES[mood]] = 0.5
-    if not weights and not artists:
+    if not weights and not artists and not (neighbors and seed_track_id is not None):
         raise ValueError('no_themes')
 
     warnings, seed, seed_genres = [], None, []
@@ -191,6 +209,46 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
             if artist_id in suggested_by_artist:
                 entry['suggested'] = suggested_by_artist[artist_id]
 
+        near_info = None
+        if neighbors and seed:
+            try:
+                near = neighbors(seed)
+            except Exception:  # A broken source must never break the recommendations.
+                near = None
+                warnings.append('neighbors_failed')
+            if near is None:
+                warnings.append('neighbors_unavailable')
+            else:
+                seed_artist = _norm_artist(seed['artist']['name'])
+                proposed = [t for t in near['tracks'] if not (discover and _norm_artist(t['artist']) == seed_artist)]
+                proposed = proposed[:MAX_NEIGHBORS]
+
+                def to_deezer(item):
+                    if item.get('id'):
+                        return item, {'id': item['id'], 'title': item['title'], 'artist': {'name': item['artist']}}
+                    try:
+                        found = catalog.search_tracks(f'{item["artist"]} {item["title"]}', 5)
+                    except CatalogError:
+                        return item, None
+                    want_t, want_a = _norm_title(item['title']), _norm_artist(item['artist'])
+                    return item, next((t for t in found if isinstance(t, dict) and 'id' in t and t.get('readable') is not False
+                                       and _norm_artist((t.get('artist') or {}).get('name')) == want_a
+                                       and _norm_title(t.get('title')) == want_t), None)
+
+                counts = [t.get('count') or 0 for t in proposed]
+                top = max(counts) if any(counts) else 0
+                resolved = 0
+                for rank_, (item, track) in enumerate(pool.map(to_deezer, proposed)):
+                    if track is None or str(track['id']) in excluded:
+                        continue
+                    resolved += 1
+                    weight = (item['count'] / top) if top and item.get('count') else 1 - rank_ / max(1, len(proposed))
+                    entry = candidates.setdefault(str(track['id']), {'track': track, 'hits': {}})
+                    entry['near'] = {'source': near['source'], 'with': near['with'], 'count': item.get('count'),
+                                     'total': near.get('total'), 'weight': round(weight, 3)}
+                near_info = {'source': near['source'], 'with': near['with'], 'total': near.get('total'),
+                             'proposed': len(proposed), 'matched': resolved}
+
         track_scores = profile.get('track_scores', {})
         artist_scores = profile.get('artist_scores', {})
 
@@ -201,6 +259,7 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
             artist_id = str((entry['track'].get('artist') or {}).get('id', ''))
             score += float(track_scores.get(str(entry['track']['id']), 0))
             score += 0.5 * float(artist_scores.get(artist_id, 0))
+            score += NEIGHBOR_WEIGHT * (entry['near']['weight'] if entry.get('near') else 0)
             return score + (0.6 if entry.get('suggested') else 0)
 
         ranked = sorted(candidates.values(), key=base_score, reverse=True)[:limit * 2]
@@ -222,10 +281,11 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
             continue
         score = base_score(entry) + (0.3 if discover and discovery else 0)
         view.update(discovery=discovery, score=round(score, 3), reason={
-            'text': _reason_text(view, entry['hits'], discovery, seed_genres, entry.get('suggested')),
+            'text': _reason_text(view, entry['hits'], discovery, seed_genres, entry.get('suggested'), entry.get('near')),
             'themes': [{'theme': t, 'playlists': ps} for t, ps in entry['hits'].items()],
             'suggested_artist': (entry.get('suggested') or {}).get('name'),
-            'suggested_as_heard': (entry.get('suggested') or {}).get('said')})
+            'suggested_as_heard': (entry.get('suggested') or {}).get('said'),
+            'goes_with': entry.get('near')})
         results.append(view)
     results.sort(key=lambda v: v['score'], reverse=True)
 
@@ -239,4 +299,4 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         if len(picked) >= limit:
             break
     return {'themes': list(weights), 'seed': seed, 'tracks': picked, 'warnings': warnings,
-            'artists': list(verified.values())}
+            'artists': list(verified.values()), 'goes_with': near_info}

@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from catalog import Catalog, CatalogError
+from cooc import CoocIndex
 from learning import ProfileStore, register_learning
 from media import fetch_media, valid_media
 from recommend import recommend, themes_from_text
@@ -259,8 +260,12 @@ class Session:
 
 def create_app(config=None, *, transport=upstream_transport, media_transport=fetch_media,
                llm_transport=llm_transport, now=time.time, root=None,
-               catalog=None, transcribe=voice.gradium_transcribe, speak=voice.gradium_speak):
+               catalog=None, transcribe=voice.gradium_transcribe, speak=voice.gradium_speak, cooc_index=None):
     root = Path(root) if root is not None else Path(__file__).resolve().parent
+    # Co-occurrence of the track playing (cooc.py). A real run loads data/cooc/ if it was built;
+    # tests pass their own index so they never depend on the data on one machine.
+    if cooc_index is None and config is None:
+        cooc_index = CoocIndex.open(root / 'data/cooc')
     settings = os.environ if config is None else config
     client_id = configured_setting(settings.get('DEEZER_CLIENT_ID', ''))
     app_id = configured_setting(settings.get('DEEZER_APP_ID', ''))
@@ -288,6 +293,19 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     sdk = root / 'node_modules/@deezer/sdk-player/build/umd/index.js'
     catalog = catalog or Catalog()
     learning = ProfileStore(root / 'data/profiles.json')  # /feedback + /profile, see learning.py
+
+    def dataset_neighbors(seed):
+        """Tracks that share dataset playlists with the track playing, or None if it is not in the index."""
+        track = cooc_index.find(seed['title'], seed['artist']['name'])
+        if track is None:
+            return None
+        near, total = cooc_index.neighbors(track, k=40)
+        tracks = []
+        for neighbor, count in near:
+            name = cooc_index.name(neighbor)
+            if name and name[0] and name[1]:
+                tracks.append({'title': name[0], 'artist': name[1], 'id': None, 'count': count})
+        return {'source': 'dataset', 'with': seed['title'], 'total': total, 'tracks': tracks}
 
     def error(name, status):
         return jsonify(error=name), status
@@ -486,7 +504,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
                            sdkAvailable=sdk.is_file(), configured=bool(client_id),
                            expiresAt=int(session.token_expires * 1000) if session.access else None,
                            llmReady=llm_ready, voiceReady=bool(os.environ.get('GRADIUM_API_KEY')),
-                           chatWithoutLogin=dev_no_auth)
+                           chatWithoutLogin=dev_no_auth, goesWith='dataset' if cooc_index else None)
 
     @app.post('/login')
     def login():
@@ -643,7 +661,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
         try:
             return jsonify(recommend(catalog, themes, seed_track_id=seed, mood=args.get('mood') or profile.get('mood'),
                                      discover=args.get('discover') == '1', profile=profile, limit=limit,
-                                     artists=artists))
+                                     artists=artists, neighbors=dataset_neighbors if cooc_index else None))
         except ValueError:
             return error('no_themes', 400)
         except CatalogError:

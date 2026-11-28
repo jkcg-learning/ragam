@@ -103,6 +103,7 @@ async function loadSession() {
   const pills = [
     ['Voice', session.voiceReady],
     ['Conversation', session.llmReady],
+    ['Goes-with data', !!session.goesWith],
     [session.authenticated ? 'Deezer connected' : session.chatWithoutLogin ? 'Test mode, no sign-in' : 'Deezer not connected',
       session.authenticated || session.chatWithoutLogin],
   ];
@@ -373,6 +374,12 @@ async function loadPicks({themes, artists} = {}) {
 function reasonText(track) {
   const parts = [];
   const r = track.reason;
+  const near = r.goes_with;
+  if (near) {
+    parts.push(near.source === 'dataset'
+      ? `often in the same playlists as “${near.with}” (${near.count} of the ${near.total} dataset playlists that contain it)`
+      : `in Deezer's mix of “${near.with}”`);
+  }
   if (r.suggested_artist) {
     const heard = r.suggested_as_heard && r.suggested_as_heard.toLowerCase() !== r.suggested_artist.toLowerCase()
       ? `heard as “${r.suggested_as_heard}”, ` : '';
@@ -399,6 +406,9 @@ function pickCard(track) {
   const artist = el('div', 'pick-artist', [track.artist.name, track.genres.join(', ')].filter(Boolean).join(' · '));
   // Short, scannable reasons; the full sourced sentence stays one click away.
   const why = el('div', 'chips why');
+  const near = track.reason.goes_with;
+  if (near) why.append(el('span', 'chip near', near.source === 'dataset'
+    ? `Often with “${near.with}” · ${near.count} playlists` : `In the Deezer mix of “${near.with}”`));
   if (track.reason.suggested_artist) why.append(el('span', 'chip said', 'Mentioned in the conversation'));
   for (const {theme, playlists} of track.reason.themes || []) {
     why.append(el('span', 'chip', `“${theme}” · ${playlists.length} playlist${playlists.length > 1 ? 's' : ''}`));
@@ -408,7 +418,7 @@ function pickCard(track) {
   const actions = el('div', 'pick-actions');
   // Flat shape shared with the search results; source tells /feedback which retrieval found it.
   const flat = {id: track.id, title: track.title, artist: track.artist.name, artistId: track.artist.id,
-    cover: track.album?.cover, preview: track.preview, source: track.reason.suggested_artist ? 'artist' : 'playlist'};
+    cover: track.album?.cover, preview: track.preview, source: track.reason.goes_with?.source === 'trackmix' ? 'mix' : track.reason.suggested_artist ? 'artist' : 'playlist'};
   if (track.preview) {
     const play = iconButton('play', 'Play preview', 'Preview');
     play.onclick = () => playPreview(track.preview, track.id, play, flat);
