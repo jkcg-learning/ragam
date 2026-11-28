@@ -40,8 +40,14 @@ window.WavRecorder = (() => {
     const chunks = [];
     node.onaudioprocess = e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
     source.connect(node); node.connect(context.destination);
+    // Live level for visuals (the companion orb). Read-only tap: it does not change the recording.
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.6;
+    source.connect(analyser);
     let stopped = null;
     return {
+      analyser,
       stop() {
         if (!stopped) {
           stopped = new Promise(resolve => setTimeout(resolve, TAIL_MS)).then(() => {
