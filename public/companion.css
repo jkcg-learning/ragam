@@ -120,6 +120,7 @@ h1, h2 { margin: 0; line-height: 1.15; }
 .pick-artist { color: var(--muted); font-size: .92rem; }
 .why { margin: .5rem 0 .3rem; }
 .chip.said { color: #ffd88a; border-color: #5b4a2f; }
+.chip.near { color: #9fd3ff; border-color: #2f4a5b; }
 .pick-reason { margin: 0 0 .5rem; font-size: .85rem; color: var(--muted); }
 .pick-reason summary { cursor: pointer; width: fit-content; }
 .pick-reason p { margin: .35rem 0 0; color: #d8d2e4; }
