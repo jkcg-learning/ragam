@@ -2,6 +2,7 @@ import io
 import json
 import unittest
 import wave
+from pathlib import Path
 
 import numpy as np
 
@@ -317,20 +318,6 @@ class ChatIntegrationTests(unittest.TestCase):
                                            'artistId': '860', 'cover': 'https://e-cdns-images.dzcdn.net/c.jpg'}])
         self.assertEqual(self.client.get('/catalog/search?q=', base_url=ORIGIN).status_code, 400)
 
-    def test_reaction_changes_the_next_recommendations(self):
-        post = lambda body: self.client.post('/reaction', base_url=ORIGIN, json=body, headers={'Origin': ORIGIN, 'X-CSRF-Token': self.csrf})
-        before = [t['id'] for t in self.client.get('/recommendations?themes=temps qui passe', base_url=ORIGIN).get_json()['tracks']]
-        self.assertEqual(before[0], '10')
-        self.assertEqual(post({'track_id': '10', 'artist_id': '100', 'value': 'dislike'}).get_json(), {'ok': True})
-        self.assertEqual(post({'track_id': '13', 'artist_id': '103', 'value': 'like'}).status_code, 200)
-        after = [t['id'] for t in self.client.get('/recommendations?themes=temps qui passe', base_url=ORIGIN).get_json()['tracks']]
-        self.assertNotIn('10', after)
-        for bad in ({'track_id': '10', 'value': 'love'}, {'track_id': '../x', 'value': 'like'}, {'track_id': '1', 'value': 'like', 'x': 1},
-                    {'track_id': '1', 'artist_id': 'abc', 'value': 'like'}):
-            self.assertEqual(post(bad).status_code, 400)
-        self.assertEqual(self.client.post('/reaction', base_url=ORIGIN, json={'track_id': '1', 'value': 'like'},
-                                          headers={'Origin': ORIGIN}).status_code, 403)  # CSRF still required
-
     def test_companion_page_and_service_flags(self):
         for path, kind in (('/companion', 'text/html'), ('/companion.js', 'text/javascript'), ('/companion.css', 'text/css')):
             response = self.client.get(path, base_url=ORIGIN)
@@ -344,6 +331,30 @@ class ChatIntegrationTests(unittest.TestCase):
         response = self.client.get('/wav.js', base_url=ORIGIN)
         self.assertEqual((response.status_code, response.mimetype), (200, 'text/javascript'))
         response.close()
+
+
+class FeedbackLoopTests(unittest.TestCase):
+    """The companion's thumbs go to /feedback (learning.py), and the next /recommendations reflects them."""
+    def test_reject_then_accept_change_the_next_list(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        client = create_app({'DEEZER_CLIENT_ID': 'c'}, root=tmp.name, catalog=FakeCatalog(),
+                            transcribe=lambda s, lang: ('', []), speak=lambda t: b'').test_client()
+        csrf = client.get('/api/session', base_url=ORIGIN).get_json()['csrf']
+        post = lambda body: client.post('/feedback', base_url=ORIGIN, json=body, headers={'Origin': ORIGIN, 'X-CSRF-Token': csrf})
+        ids = lambda: [t['id'] for t in client.get('/recommendations?themes=temps qui passe', base_url=ORIGIN).get_json()['tracks']]
+        self.assertEqual(ids()[0], '10')
+        # Exactly what companion.js sends for a thumbs-down and a thumbs-up.
+        rejected = post({'type': 'reject', 'track_id': '10', 'artist_id': '100', 'track_title': 'T10', 'artist': 'A100', 'source': 'playlist'})
+        self.assertEqual(rejected.status_code, 200, rejected.get_json())
+        self.assertEqual(rejected.get_json()['reward'], -1.0)
+        self.assertEqual(post({'type': 'accept', 'track_id': '13', 'artist_id': '103', 'source': 'playlist'}).status_code, 200)
+        self.assertNotIn('10', ids())
+        # A preview stopped after 5 s is a skip; the page reports it the same way.
+        skip = post({'type': 'play', 'track_id': '11', 'artist_id': '101', 'listened_ms': 5000, 'duration_ms': 30000})
+        self.assertEqual(skip.get_json()['type'], 'skip')
+        self.assertTrue((Path(tmp.name) / 'data/profiles.json').is_file())
 
 
 class TunnelTests(unittest.TestCase):

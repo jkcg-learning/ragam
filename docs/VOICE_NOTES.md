@@ -126,7 +126,11 @@ The server reads `.env` only at start-up: after adding the `LLM_*` keys, restart
 - **One screen:** track being discussed (cover, 30 s preview), mic and conversation, a "Ce que j'ai compris" panel (resonance theme, the listener's words, lyrics/music/emotion, lasting taste vs. current mood, voice energy, the terms searched, corrected names) and recommendation cards.
 - **No player SDK needed:** it plays the catalogue's 30 s previews.
 - **Short reasons on cards:** reasons show as short chips ("Cité dans la conversation", "« theme » · 2 playlists"). The full sourced sentence stays under "Pourquoi ce choix ?", because the long generated sentences were unreadable in a demo.
-- **👍 / 👎 call `POST /reaction`** (`track_id`, `artist_id`, `like` or `dislike`): ±1 on the track, ±0.5 on the artist, and the track is excluded. Checked in headless Edge: a 👎 on a Brel track removed it, the other Brel track moved down, and a new track came in.
+- **Every signal goes to Prathmesh's `POST /feedback`** (`learning.py`), which saves it to the long-term profile and updates `session.profile`:
+  - thumbs up / down send `accept` / `reject` (±1 on the track and its artist; the track is excluded);
+  - every preview sends `play` with the time listened: stopped before 30 s is a skip (−0.5), most of it is a listen (+0.5);
+  - after each turn, the page sends the LLM's `resonance` and, for spoken turns, `mood` with the voice energy.
+  An early `/reaction` route did the same for thumbs only; it was removed so there is one learning path. Checked in headless Edge before the switch: a thumbs-down on a Brel track removed it, the other Brel track moved down, and a new track came in.
 - **Service status:** `/api/session` now returns `llmReady`, `voiceReady` and `chatWithoutLogin`. The page shows them as status pills and a banner.
 
 ### Local testing
@@ -273,7 +277,11 @@ Le serveur ne lit `.env` qu'au démarrage : après avoir ajouté les clés `LLM_
 - **Un seul écran :** le morceau dont on parle (pochette, extrait de 30 s), le micro et la conversation, un panneau « Ce que j'ai compris » (thème qui résonne, mots de l'auditeur, paroles / musique / émotion, goût durable ou envie du moment, énergie de la voix, termes cherchés, noms corrigés) et les cartes de recommandations.
 - **Pas besoin du SDK du lecteur :** elle joue les extraits de 30 s du catalogue.
 - **Raisons courtes sur les cartes :** elles s'affichent en étiquettes courtes (« Cité dans la conversation », « « thème » · 2 playlists »). La phrase complète et sourcée reste sous « Pourquoi ce choix ? », car les longues phrases générées étaient illisibles en démo.
-- **👍 / 👎 appellent `POST /reaction`** (`track_id`, `artist_id`, `like` ou `dislike`) : ±1 sur le morceau, ±0,5 sur l'artiste, et le morceau est exclu. Vérifié dans Edge sans interface : un 👎 sur un titre de Brel l'a retiré, l'autre titre de Brel a reculé, et un nouveau titre est arrivé.
+- **Chaque signal part vers `POST /feedback` de Prathmesh** (`learning.py`), qui l'enregistre dans le profil durable et met à jour `session.profile` :
+  - les pouces envoient `accept` / `reject` (±1 sur le morceau et son artiste ; le morceau est exclu) ;
+  - chaque extrait envoie `play` avec la durée écoutée : arrêté avant 30 s, c'est un skip (−0,5) ; écouté presque en entier, c'est une écoute (+0,5) ;
+  - après chaque échange, la page envoie la `resonance` trouvée par le LLM et, pour un message dicté, `mood` avec l'énergie de la voix.
+  Une première route `/reaction` faisait la même chose pour les pouces seulement ; elle a été retirée pour garder un seul chemin d'apprentissage. Vérifié dans Edge sans interface avant le changement : un pouce baissé sur un titre de Brel l'a retiré, l'autre titre de Brel a reculé, et un nouveau titre est arrivé.
 - **État des services :** `/api/session` renvoie maintenant `llmReady`, `voiceReady` et `chatWithoutLogin`. La page les affiche en pastilles et dans un bandeau.
 
 ### Tests en local

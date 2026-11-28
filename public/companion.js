@@ -1,5 +1,5 @@
 'use strict';
-// Ragam demo page: pick a track -> talk (wav.js -> /voice) -> /chat -> /recommendations, with /speak and /reaction.
+// Ragam demo page: pick a track -> talk (wav.js -> /voice) -> /chat -> /recommendations, with /speak and /feedback.
 // Works without the Deezer player SDK: it plays the 30 s previews the catalogue returns.
 const $ = id => document.getElementById(id);
 const player = $('player');
@@ -155,8 +155,29 @@ function setCurrent(track) {
   setMicState('idle');
 }
 
+/* Learning: every signal goes to Prathmesh's POST /feedback (learning.py), which also updates
+   session.profile, the scores /recommendations reads. Fire-and-forget except for thumbs. */
+let previewTrack = null;     // track whose preview is playing, for the implicit play event
+function trackFields(track) {
+  return {track_id: String(track.id), artist_id: String(track.artistId || ''), track_title: track.title,
+    artist: track.artist, source: track.source};
+}
+function feedback(event) {
+  const body = Object.fromEntries(Object.entries(event).filter(([, v]) => v !== '' && v !== undefined && v !== null));
+  return api('/feedback', {method: 'POST', json: body});
+}
+function reportPreview() {
+  // Implicit reward: a preview stopped before 30 s counts as a skip, a full one as a listen.
+  if (!previewTrack || !player.currentTime) return;
+  const listened = Math.round(player.currentTime * 1000);
+  const duration = Math.round((player.duration || 30) * 1000);
+  if (listened >= 1500) feedback({type: 'play', ...trackFields(previewTrack), listened_ms: listened, duration_ms: duration}).catch(() => {});
+  previewTrack = null;
+}
+
 /* Shared preview player */
 function stopPreview() {
+  reportPreview();
   player.pause();
   previewOwner = null;
   setIcon($('now-play'), 'play');
@@ -168,11 +189,12 @@ function stopPreview() {
   });
 }
 
-function playPreview(url, owner, button) {
+function playPreview(url, owner, button, track) {
   if (previewOwner === owner && !player.paused) { stopPreview(); return; }
   stopPreview();
   player.src = url;
   previewOwner = owner;
+  previewTrack = track || null;
   player.play().catch(() => toast(new Error('preview_failed')));
   if (owner === 'now') {
     setIcon($('now-play'), 'pause');
@@ -183,7 +205,7 @@ function playPreview(url, owner, button) {
   }
 }
 
-$('now-play').onclick = () => current?.preview && playPreview(current.preview, 'now');
+$('now-play').onclick = () => current?.preview && playPreview(current.preview, 'now', null, current);
 player.addEventListener('timeupdate', () => {
   if (previewOwner === 'now' && player.duration) $('now-progress').style.width = (100 * player.currentTime / player.duration) + '%';
 });
@@ -269,6 +291,11 @@ async function converse(text, mood) {
   thinking.textContent = data.reply;
   lastSearch = data.search;
   showUnderstood(data, mood);
+  // Teach the long-term profile what resonated, and the voice energy when the turn was spoken.
+  if (data.resonance?.id) {
+    feedback({type: 'resonance', track_id: current.id, resonance: {...data.resonance, track_id: current.id}}).catch(() => {});
+  }
+  if (typeof mood?.arousal === 'number') feedback({type: 'mood', mood: {energy: mood.arousal}}).catch(() => {});
   const picks = loadPicks({themes: data.search.themes, artists: data.search.artists});
   if ($('voice-reply').checked) {
     setMicState('speaking');
@@ -379,19 +406,21 @@ function pickCard(track) {
   const reason = el('details', 'pick-reason');
   reason.append(el('summary', '', 'Why this pick?'), el('p', '', reasonText(track)));
   const actions = el('div', 'pick-actions');
+  // Flat shape shared with the search results; source tells /feedback which retrieval found it.
+  const flat = {id: track.id, title: track.title, artist: track.artist.name, artistId: track.artist.id,
+    cover: track.album?.cover, preview: track.preview, source: track.reason.suggested_artist ? 'artist' : 'playlist'};
   if (track.preview) {
     const play = iconButton('play', 'Play preview', 'Preview');
-    play.onclick = () => playPreview(track.preview, track.id, play);
+    play.onclick = () => playPreview(track.preview, track.id, play, flat);
     actions.append(play);
   }
   const like = iconButton('up', 'I like it');
-  like.onclick = () => react(track, 'like', li);
+  like.onclick = () => react(flat, 'accept', li);
   const dislike = iconButton('down', 'Not for me');
-  dislike.onclick = () => react(track, 'dislike', li);
+  dislike.onclick = () => react(flat, 'reject', li);
   const talk = iconButton('chat', 'Talk about this track', 'Talk about it');
   talk.onclick = () => {
-    setCurrent({id: track.id, title: track.title, artist: track.artist.name, artistId: track.artist.id,
-      cover: track.album?.cover, preview: track.preview});
+    setCurrent(flat);
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
   actions.append(like, dislike, talk);
@@ -400,12 +429,13 @@ function pickCard(track) {
   return li;
 }
 
-async function react(track, value, card) {
+async function react(track, type, card) {
   card.classList.add('leaving');
   try {
-    await api('/reaction', {method: 'POST', json: {track_id: track.id, artist_id: track.artist.id || '', value}});
+    if (previewTrack?.id === track.id) stopPreview();  // Report the listen before the explicit verdict.
+    await feedback({type, ...trackFields(track)});
     await new Promise(resolve => setTimeout(resolve, 300));
-    // The server also remembers this reaction in session.profile, so the new list reflects it.
+    // /feedback updated session.profile (scores and exclusions), so the new list reflects it.
     await loadPicks(lastSearch ? {themes: lastSearch.themes, artists: lastSearch.artists} : {});
   } catch (error) {
     card.classList.remove('leaving');

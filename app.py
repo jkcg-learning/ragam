@@ -617,30 +617,6 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
                                 'cover': (t.get('album') or {}).get('cover_medium') or None}
                                for t in tracks if isinstance(t, dict) and 'id' in t])
 
-    @app.post('/reaction')
-    def reaction():
-        """Explicit 👍/👎 on a recommendation: feeds session.profile, so the next list changes."""
-        body = request.get_json(silent=True)
-        if not isinstance(body, dict) or set(body) - {'track_id', 'artist_id', 'value'}:
-            return error('invalid_request', 400)
-        track_id, artist_id, value = body.get('track_id'), body.get('artist_id', ''), body.get('value')
-        if (not isinstance(track_id, str) or not track_id.isdigit() or len(track_id) > 20
-                or not isinstance(artist_id, str) or (artist_id and not artist_id.isdigit()) or len(artist_id) > 20
-                or value not in ('like', 'dislike')):
-            return error('invalid_request', 400)
-        sign = 1.0 if value == 'like' else -1.0
-        with g.session.lock:
-            profile = g.session.profile
-            scores = profile.setdefault('track_scores', {})
-            scores[track_id] = scores.get(track_id, 0) + sign
-            if artist_id:
-                artists = profile.setdefault('artist_scores', {})
-                artists[artist_id] = artists.get(artist_id, 0) + 0.5 * sign
-            exclude = profile.setdefault('exclude', [])
-            if track_id not in exclude:  # Liked or not, it was already proposed: show something new.
-                exclude.append(track_id)
-        return jsonify(ok=True)
-
     @app.get('/recommendations')
     def recommendations():
         """?themes=a,b (or ?q=free text, else the last /chat search) [&artists=a,b&seed=<track id>
