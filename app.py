@@ -89,7 +89,8 @@ def llm_transport(url, payload, headers):
     if url != chat_completions_url(url):
         raise UpstreamError()
     req = Request(url, data=json.dumps(payload).encode(), method='POST',
-                  headers={'Content-Type': 'application/json', 'Accept': 'application/json', **headers})
+                  headers={'Content-Type': 'application/json', 'Accept': 'application/json',
+                           'User-Agent': 'ragam-chat/1.1', **headers})
     try:
         with build_opener(NoRedirect()).open(req, timeout=20) as response:
             return response.status, response.read(MAX_RESPONSE + 1)
