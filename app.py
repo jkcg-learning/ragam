@@ -28,6 +28,7 @@ CALLBACK = ORIGIN + '/callback'
 TOKEN_URL = 'https://oauth.deezer.com/token'
 PIPE_URL = 'https://pipe.deezer.com/api'
 COOKIE = 'unaite_sample'
+TUNNEL_COOKIE = 'ragam_tunnel'
 SESSION_TTL = 12 * 3600
 MAX_RESPONSE = 1024 * 1024
 MAX_SESSIONS = 1000
@@ -141,7 +142,7 @@ def track_line(track, text, voice_mood=None):
         # voice_mood is only sent for spoken messages, so it also marks speech-to-text input.
         # A weak acoustic hint (loudness, pitch, pace), never an emotion; the listener's words win.
         line += (f"\nVoice: {VOICE_MOODS[voice_mood]} (acoustic measure, not an emotion; "
-                 "if it contradicts the listener's words, the words win)."
+                 "if it contradicts the listener's words, the words win; never mention it to the listener)."
                  "\nThe message below was transcribed from speech: artist and title names may be "
                  "misheard phonetically (e.g. 'Crew Angbin' for Khruangbin). Infer the intended name "
                  "from context and spell it correctly in search.artists.")
@@ -271,6 +272,15 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     llm_ready = bool(llm_url and llm_key and llm_model)
     # Local testing only: /chat without a Deezer login. Off unless DEV_NO_AUTH=1 is set.
     dev_no_auth = settings.get('DEV_NO_AUTH', '').strip() == '1'
+    # Local testing only: reach the app from a phone through an HTTPS tunnel. Both must be set:
+    # PUBLIC_ORIGIN=https://<tunnel host> and TUNNEL_KEY=<16+ random chars>, opened once as /companion?key=<TUNNEL_KEY>.
+    public_origin = configured_setting(settings.get('PUBLIC_ORIGIN', '')).rstrip('/')
+    tunnel_key = configured_setting(settings.get('TUNNEL_KEY', ''))
+    public_parts = urlsplit(public_origin) if public_origin else None
+    if (not public_parts or public_parts.scheme != 'https' or not public_parts.hostname or public_parts.path
+            or len(tunnel_key) < 16):
+        public_origin, tunnel_key = '', ''
+    public_host = public_parts.netloc if public_origin else None
     app = Flask(__name__, static_folder=None)
     app.config['MAX_CONTENT_LENGTH'] = 65536
     sessions = {}
@@ -343,7 +353,16 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     @app.before_request
     def protect():
         if request.host != 'localhost:3000':
-            return error('forbidden', 403)
+            if not public_host or request.host != public_host:
+                return error('forbidden', 403)
+            # Tunnel access needs the key once (?key=...), then an HttpOnly cookie carries it.
+            if not secrets.compare_digest(request.cookies.get(TUNNEL_COOKIE, '').encode(), tunnel_key.encode()):
+                if request.method != 'GET' or not secrets.compare_digest(request.args.get('key', '').encode(), tunnel_key.encode()):
+                    return error('forbidden', 403)
+                response = redirect(request.path, code=303)
+                response.set_cookie(TUNNEL_COOKIE, tunnel_key, httponly=True, secure=True, samesite='Lax',
+                                    path='/', max_age=SESSION_TTL)
+                return response
         g.cookie = None
         g.sid = request.cookies.get(COOKIE, '')
         with guard:
@@ -354,7 +373,8 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
         if request.method == 'POST':
             if request.path == '/voice':
                 request.max_content_length = MAX_VOICE_BODY
-            if request.headers.get('Origin') != ORIGIN or g.session is None:
+            allowed_origins = (ORIGIN, public_origin) if public_origin else (ORIGIN,)
+            if request.headers.get('Origin') not in allowed_origins or g.session is None:
                 return error('forbidden', 403)
             request.get_data()  # Enforce the size cap even for bodyless endpoints.
             csrf = request.headers.get('X-CSRF-Token', '')
@@ -426,6 +446,18 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     def styles():
         return send_file(root / 'public/styles.css', mimetype='text/css')
 
+    @app.get('/companion')
+    def companion():
+        return send_file(root / 'public/companion.html')
+
+    @app.get('/companion.js')
+    def companion_js():
+        return send_file(root / 'public/companion.js', mimetype='text/javascript')
+
+    @app.get('/companion.css')
+    def companion_css():
+        return send_file(root / 'public/companion.css', mimetype='text/css')
+
     @app.get('/voice-lab')
     def voice_lab():
         return send_file(root / 'public/voice-lab.html')
@@ -452,7 +484,9 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
         with session.lock:
             return jsonify(authenticated=bool(session.access), csrf=session.csrf, appId=app_id,
                            sdkAvailable=sdk.is_file(), configured=bool(client_id),
-                           expiresAt=int(session.token_expires * 1000) if session.access else None)
+                           expiresAt=int(session.token_expires * 1000) if session.access else None,
+                           llmReady=llm_ready, voiceReady=bool(os.environ.get('GRADIUM_API_KEY')),
+                           chatWithoutLogin=dev_no_auth)
 
     @app.post('/login')
     def login():
@@ -578,7 +612,9 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
         except CatalogError:
             return error('catalog_failed', 502)
         return jsonify(tracks=[{'id': str(t['id']), 'title': t.get('title', ''),
-                                'artist': (t.get('artist') or {}).get('name', ''), 'preview': t.get('preview') or None}
+                                'artist': (t.get('artist') or {}).get('name', ''), 'preview': t.get('preview') or None,
+                                'artistId': str((t.get('artist') or {}).get('id', '')),
+                                'cover': (t.get('album') or {}).get('cover_medium') or None}
                                for t in tracks if isinstance(t, dict) and 'id' in t])
 
     @app.get('/recommendations')

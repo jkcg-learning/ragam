@@ -2,6 +2,7 @@ import io
 import json
 import unittest
 import wave
+from pathlib import Path
 
 import numpy as np
 
@@ -310,15 +311,85 @@ class ChatIntegrationTests(unittest.TestCase):
         return 200, json.dumps({'choices': [{'message': {'content': json.dumps(body)}}]}).encode()
 
     def test_catalog_search_needs_no_login(self):
-        self.catalog.search_tracks = lambda q, limit=10: [{'id': 5, 'title': 'Time', 'artist': {'name': 'Pink Floyd'}}]
+        self.catalog.search_tracks = lambda q, limit=10: [{'id': 5, 'title': 'Time', 'artist': {'id': 860, 'name': 'Pink Floyd'},
+                                                            'album': {'cover_medium': 'https://e-cdns-images.dzcdn.net/c.jpg'}}]
         data = self.client.get('/catalog/search?q=time', base_url=ORIGIN).get_json()
-        self.assertEqual(data['tracks'], [{'id': '5', 'title': 'Time', 'artist': 'Pink Floyd', 'preview': None}])
+        self.assertEqual(data['tracks'], [{'id': '5', 'title': 'Time', 'artist': 'Pink Floyd', 'preview': None,
+                                           'artistId': '860', 'cover': 'https://e-cdns-images.dzcdn.net/c.jpg'}])
         self.assertEqual(self.client.get('/catalog/search?q=', base_url=ORIGIN).status_code, 400)
+
+    def test_companion_page_and_service_flags(self):
+        for path, kind in (('/companion', 'text/html'), ('/companion.js', 'text/javascript'), ('/companion.css', 'text/css')):
+            response = self.client.get(path, base_url=ORIGIN)
+            self.assertEqual((response.status_code, response.mimetype), (200, kind), path)
+            response.close()
+        flags = self.client.get('/api/session', base_url=ORIGIN).get_json()
+        self.assertEqual((flags['llmReady'], flags['chatWithoutLogin']), (True, False))
+        self.assertIn('voiceReady', flags)
 
     def test_shared_recorder_is_served(self):
         response = self.client.get('/wav.js', base_url=ORIGIN)
         self.assertEqual((response.status_code, response.mimetype), (200, 'text/javascript'))
         response.close()
+
+
+class FeedbackLoopTests(unittest.TestCase):
+    """The companion's thumbs go to /feedback (learning.py), and the next /recommendations reflects them."""
+    def test_reject_then_accept_change_the_next_list(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        client = create_app({'DEEZER_CLIENT_ID': 'c'}, root=tmp.name, catalog=FakeCatalog(),
+                            transcribe=lambda s, lang: ('', []), speak=lambda t: b'').test_client()
+        csrf = client.get('/api/session', base_url=ORIGIN).get_json()['csrf']
+        post = lambda body: client.post('/feedback', base_url=ORIGIN, json=body, headers={'Origin': ORIGIN, 'X-CSRF-Token': csrf})
+        ids = lambda: [t['id'] for t in client.get('/recommendations?themes=temps qui passe', base_url=ORIGIN).get_json()['tracks']]
+        self.assertEqual(ids()[0], '10')
+        # Exactly what companion.js sends for a thumbs-down and a thumbs-up.
+        rejected = post({'type': 'reject', 'track_id': '10', 'artist_id': '100', 'track_title': 'T10', 'artist': 'A100', 'source': 'playlist'})
+        self.assertEqual(rejected.status_code, 200, rejected.get_json())
+        self.assertEqual(rejected.get_json()['reward'], -1.0)
+        self.assertEqual(post({'type': 'accept', 'track_id': '13', 'artist_id': '103', 'source': 'playlist'}).status_code, 200)
+        self.assertNotIn('10', ids())
+        # A preview stopped after 5 s is a skip; the page reports it the same way.
+        skip = post({'type': 'play', 'track_id': '11', 'artist_id': '101', 'listened_ms': 5000, 'duration_ms': 30000})
+        self.assertEqual(skip.get_json()['type'], 'skip')
+        self.assertTrue((Path(tmp.name) / 'data/profiles.json').is_file())
+
+
+class TunnelTests(unittest.TestCase):
+    """Phone testing through an HTTPS tunnel: off by default, then key-gated and origin-checked."""
+    PUBLIC = 'https://abc123.lhr.life'
+    KEY = 'k' * 24
+
+    def make(self, **extra):
+        config = {'DEEZER_CLIENT_ID': 'c', **extra}
+        return create_app(config, catalog=FakeCatalog(), transcribe=lambda s, lang: ('', []), speak=lambda t: b'RIFF').test_client()
+
+    def test_tunnel_is_off_unless_configured(self):
+        client = self.make()
+        self.assertEqual(client.get('/companion', base_url=self.PUBLIC).status_code, 403)
+        weak = self.make(PUBLIC_ORIGIN=self.PUBLIC, TUNNEL_KEY='short')
+        self.assertEqual(weak.get('/companion?key=short', base_url=self.PUBLIC).status_code, 403)
+        plain = self.make(PUBLIC_ORIGIN='http://abc123.lhr.life', TUNNEL_KEY=self.KEY)
+        self.assertEqual(plain.get('/companion?key=' + self.KEY, base_url='http://abc123.lhr.life').status_code, 403)
+
+    def test_key_grants_a_cookie_then_posts_need_the_public_origin_and_csrf(self):
+        client = self.make(PUBLIC_ORIGIN=self.PUBLIC, TUNNEL_KEY=self.KEY)
+        self.assertEqual(client.get('/companion', base_url=self.PUBLIC).status_code, 403)
+        self.assertEqual(client.get('/companion?key=wrong' + 'x' * 20, base_url=self.PUBLIC).status_code, 403)
+        granted = client.get('/companion?key=' + self.KEY, base_url=self.PUBLIC)
+        self.assertEqual((granted.status_code, granted.location), (303, '/companion'))
+        cookie = client.get_cookie('ragam_tunnel', domain='abc123.lhr.life')
+        self.assertTrue(cookie.secure and cookie.http_only)
+        self.assertEqual(client.get('/companion', base_url=self.PUBLIC).status_code, 200)
+        csrf = client.get('/api/session', base_url=self.PUBLIC).get_json()['csrf']
+        ok = client.post('/speak', base_url=self.PUBLIC, json={'text': 'hi'}, headers={'Origin': self.PUBLIC, 'X-CSRF-Token': csrf})
+        self.assertEqual(ok.status_code, 200)
+        other = client.post('/speak', base_url=self.PUBLIC, json={'text': 'hi'}, headers={'Origin': 'https://evil.test', 'X-CSRF-Token': csrf})
+        self.assertEqual(other.status_code, 403)
+        self.assertEqual(client.get('/companion', base_url='https://other.lhr.life').status_code, 403)
+        self.assertEqual(self.make(PUBLIC_ORIGIN=self.PUBLIC, TUNNEL_KEY=self.KEY).get('/companion', base_url=ORIGIN).status_code, 200)
 
 
 if __name__ == '__main__':

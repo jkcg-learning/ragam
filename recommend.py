@@ -224,7 +224,8 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         view.update(discovery=discovery, score=round(score, 3), reason={
             'text': _reason_text(view, entry['hits'], discovery, seed_genres, entry.get('suggested')),
             'themes': [{'theme': t, 'playlists': ps} for t, ps in entry['hits'].items()],
-            'suggested_artist': (entry.get('suggested') or {}).get('name')})
+            'suggested_artist': (entry.get('suggested') or {}).get('name'),
+            'suggested_as_heard': (entry.get('suggested') or {}).get('said')})
         results.append(view)
     results.sort(key=lambda v: v['score'], reverse=True)
 
