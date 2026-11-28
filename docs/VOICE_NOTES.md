@@ -106,11 +106,42 @@ artists       [str]                last /chat search.artists
 mood          str                  last /voice label
 ```
 
+### First real LLM run (Sat 28 Nov, about 17:00)
+
+The server reads `.env` only at start-up: after adding the `LLM_*` keys, restart it, or `/api/session` keeps `llmReady: false`.
+
+**Input:** "This track unsettles me, it's not just sad. It's time slipping away without you noticing. A bit like Jack Brel songs." The track was Pink Floyd's "Time", with `voice_mood: calme`.
+
+**Result:** answered in 2.2 s.
+- The misheard name was fixed by the LLM itself ("Jacques Brel" in `search.artists`).
+- The themes are about meaning ("time passing", "unsettling melancholy").
+
+**Prompt problems to fix (Jyothish's prompt):**
+- **Wrong sentiment:** `sentiment: dislike` for "unsettles me". Being moved is not disliking, and this lowers the track's score.
+- **Voice hint read out:** the reply said "The calm voice… can feel unsettling". The voice hint must stay silent, never be described to the listener.
+- **Artist in the themes:** "Jacques Brel style" appeared as a theme. Themes must be about meaning; names belong in `search.artists`.
+
+### Demo page `/companion`
+
+- **One screen:** track being discussed (cover, 30 s preview), mic and conversation, a "Ce que j'ai compris" panel (resonance theme, the listener's words, lyrics/music/emotion, lasting taste vs. current mood, voice energy, the terms searched, corrected names) and recommendation cards.
+- **No player SDK needed:** it plays the catalogue's 30 s previews.
+- **Short reasons on cards:** reasons show as short chips ("Cité dans la conversation", "« theme » · 2 playlists"). The full sourced sentence stays under "Pourquoi ce choix ?", because the long generated sentences were unreadable in a demo.
+- **👍 / 👎 call `POST /reaction`** (`track_id`, `artist_id`, `like` or `dislike`): ±1 on the track, ±0.5 on the artist, and the track is excluded. Checked in headless Edge: a 👎 on a Brel track removed it, the other Brel track moved down, and a new track came in.
+- **Service status:** `/api/session` now returns `llmReady`, `voiceReady` and `chatWithoutLogin`. The page shows them as status pills and a banner.
+
 ### Local testing
 
 - **`DEV_NO_AUTH=1` in `.env`:** `/chat` works without a Deezer login. Off by default. **Remove it before the demo.**
 - **`/voice-lab`:** runs the whole loop without the Deezer player. It needs `GRADIUM_API_KEY` and, for `/chat`, `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`.
 - **Main page:** a track is only "selected" once the Deezer player SDK is ready, so without the SDK the chat stays disabled.
+- **Testing on a phone:** the mic needs HTTPS, so use a tunnel.
+  - Start `cloudflared tunnel --url http://127.0.0.1:3000` (install it with `winget install Cloudflare.cloudflared`).
+  - Start the server with `PUBLIC_ORIGIN=<tunnel URL>` and `TUNNEL_KEY=<16+ random chars>` as environment variables, not in `.env`.
+  - Open `<tunnel URL>/companion?key=<TUNNEL_KEY>` once on the phone; an HttpOnly cookie keeps access for 12 h.
+  - Without both settings the server rejects any host other than `localhost:3000`.
+  - Point the tunnel at `127.0.0.1`, not `localhost`: on Windows `localhost` can resolve to IPv6 and miss the server.
+  - Avoid localhost.run: its free domain rotated after a few minutes.
+  - Deezer sign-in does not work through a tunnel (its redirect is fixed to `localhost:3000`); use `DEV_NO_AUTH=1` for the test.
 
 ### Open items
 
@@ -222,11 +253,42 @@ artists       [str]                 derniers search.artists de /chat
 mood          str                   dernier label de /voice
 ```
 
+### Premier vrai test du LLM (samedi 28 novembre, vers 17 h)
+
+Le serveur ne lit `.env` qu'au démarrage : après avoir ajouté les clés `LLM_*`, il faut le redémarrer, sinon `/api/session` garde `llmReady: false`.
+
+**Entrée :** « This track unsettles me, it's not just sad. It's time slipping away without you noticing. A bit like Jack Brel songs. » Le morceau était « Time » de Pink Floyd, avec `voice_mood: calme`.
+
+**Résultat :** réponse en 2,2 s.
+- Le nom mal transcrit a été corrigé par le LLM lui-même (« Jacques Brel » dans `search.artists`).
+- Les thèmes portent sur le sens (« time passing », « unsettling melancholy »).
+
+**Défauts du prompt à corriger (prompt de Jyothish) :**
+- **Mauvais sentiment :** `sentiment: dislike` pour « ça me trouble ». Être touché n'est pas ne pas aimer, et ça baisse le score du morceau.
+- **Indice de voix énoncé :** la réponse disait « The calm voice… can feel unsettling ». L'indice de voix doit rester discret, jamais décrit à l'auditeur.
+- **Artiste dans les thèmes :** « Jacques Brel style » est apparu comme thème. Les thèmes doivent porter sur le sens ; les noms vont dans `search.artists`.
+
+### Page de démo `/companion`
+
+- **Un seul écran :** le morceau dont on parle (pochette, extrait de 30 s), le micro et la conversation, un panneau « Ce que j'ai compris » (thème qui résonne, mots de l'auditeur, paroles / musique / émotion, goût durable ou envie du moment, énergie de la voix, termes cherchés, noms corrigés) et les cartes de recommandations.
+- **Pas besoin du SDK du lecteur :** elle joue les extraits de 30 s du catalogue.
+- **Raisons courtes sur les cartes :** elles s'affichent en étiquettes courtes (« Cité dans la conversation », « « thème » · 2 playlists »). La phrase complète et sourcée reste sous « Pourquoi ce choix ? », car les longues phrases générées étaient illisibles en démo.
+- **👍 / 👎 appellent `POST /reaction`** (`track_id`, `artist_id`, `like` ou `dislike`) : ±1 sur le morceau, ±0,5 sur l'artiste, et le morceau est exclu. Vérifié dans Edge sans interface : un 👎 sur un titre de Brel l'a retiré, l'autre titre de Brel a reculé, et un nouveau titre est arrivé.
+- **État des services :** `/api/session` renvoie maintenant `llmReady`, `voiceReady` et `chatWithoutLogin`. La page les affiche en pastilles et dans un bandeau.
+
 ### Tests en local
 
 - **`DEV_NO_AUTH=1` dans `.env` :** `/chat` marche sans connexion Deezer. Désactivé par défaut. **À retirer avant la démo.**
 - **`/voice-lab` :** fait toute la boucle sans le lecteur Deezer. Il faut `GRADIUM_API_KEY` et, pour `/chat`, `LLM_BASE_URL`, `LLM_API_KEY` et `LLM_MODEL`.
 - **Page principale :** un titre n'est « choisi » qu'une fois le SDK du lecteur Deezer prêt. Sans SDK, le chat reste grisé.
+- **Tester sur téléphone :** le micro exige du HTTPS, il faut donc un tunnel.
+  - Lancer `cloudflared tunnel --url http://127.0.0.1:3000` (installation : `winget install Cloudflare.cloudflared`).
+  - Lancer le serveur avec `PUBLIC_ORIGIN=<adresse du tunnel>` et `TUNNEL_KEY=<16+ caractères aléatoires>` en variables d'environnement, pas dans `.env`.
+  - Ouvrir une fois `<adresse du tunnel>/companion?key=<TUNNEL_KEY>` sur le téléphone ; un cookie HttpOnly garde l'accès 12 h.
+  - Sans ces deux réglages, le serveur refuse toute adresse autre que `localhost:3000`.
+  - Faire pointer le tunnel vers `127.0.0.1`, pas `localhost` : sous Windows, `localhost` peut viser l'IPv6 et rater le serveur.
+  - Éviter localhost.run : son adresse gratuite a changé au bout de quelques minutes.
+  - La connexion Deezer ne marche pas par un tunnel (son retour est fixé à `localhost:3000`) ; utiliser `DEV_NO_AUTH=1` pour le test.
 
 ### À faire
 

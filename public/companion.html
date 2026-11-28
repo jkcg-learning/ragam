@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ragam — talk about what you're listening to</title>
+  <link rel="stylesheet" href="/companion.css">
+  <script src="/wav.js" defer></script>
+  <script src="/companion.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div><strong>Ragam</strong><span>Talk about what you're listening to. Find out why it moves you.</span></div>
+    </div>
+    <ul class="pills" id="pills" aria-label="Service status"></ul>
+  </header>
+
+  <p id="banner" class="banner" role="status" hidden></p>
+
+  <main class="layout">
+    <section class="stage" aria-label="Listening and conversation">
+      <article class="now" id="now" aria-live="polite">
+        <div class="now-empty" id="now-empty">
+          <h1>What do you want to listen to?</h1>
+          <p>Pick a track, then say what it does to you.</p>
+        </div>
+        <div class="now-track" id="now-track" hidden>
+          <img id="now-cover" class="cover" alt="">
+          <div class="now-meta">
+            <span class="eyebrow">Now playing</span>
+            <h1 id="now-title"></h1>
+            <p id="now-artist"></p>
+            <div class="now-controls">
+              <button id="now-play" class="round" type="button" aria-label="Play preview"></button>
+              <div class="progress"><span id="now-progress"></span></div>
+              <span class="hint">30 s preview</span>
+            </div>
+          </div>
+        </div>
+        <form id="search-form" class="search" role="search">
+          <input id="search-input" maxlength="120" placeholder="Artist or title, e.g. Pink Floyd Time" aria-label="Search for a track">
+          <button type="submit" id="search-button" aria-label="Search">Search</button>
+        </form>
+        <ul id="search-results" class="results"></ul>
+      </article>
+
+      <section class="talk" aria-label="Conversation">
+        <div id="thread" class="thread" aria-live="polite">
+          <p class="placeholder">Try: "This track unsettles me, it's not just sad."</p>
+        </div>
+        <div class="composer">
+          <button id="mic" class="mic" type="button" aria-label="Talk" disabled></button>
+          <div class="composer-side">
+            <p id="mic-state" class="mic-state">Pick a track first.</p>
+            <form id="text-form" class="text-form">
+              <input id="text-input" maxlength="1000" placeholder="…or type" aria-label="Write to the companion" disabled>
+              <button type="submit" id="text-send" aria-label="Send" disabled></button>
+            </form>
+            <div class="options">
+              <label class="toggle"><input id="voice-reply" type="checkbox" checked> Spoken reply</label>
+              <label class="toggle">Speech
+                <select id="speech-lang" aria-label="Speech language">
+                  <option value="en">English</option>
+                  <option value="fr">Français</option>
+                  <option value="any">Auto</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <aside class="insight" aria-label="What the companion understood">
+      <section class="card understood">
+        <h2>What I understood</h2>
+        <div id="understood-empty" class="placeholder">Talk about a track: what moves you will show up here.</div>
+        <div id="understood" hidden>
+          <p class="resonance" id="resonance"></p>
+          <p class="quote" id="listener-words"></p>
+          <div class="chips" id="facets"></div>
+          <div class="meter-row">
+            <span>Voice energy</span>
+            <div class="meter"><span id="energy"></span></div>
+            <span id="energy-label" class="hint"></span>
+          </div>
+          <div class="search-terms">
+            <span class="hint">Searched in the catalogue</span>
+            <div class="chips" id="themes"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card picks">
+        <div class="picks-head">
+          <h2>For you</h2>
+          <span id="picks-state" class="hint"></span>
+        </div>
+        <ol id="picks" class="picks-list"></ol>
+        <p id="picks-empty" class="placeholder">Suggestions arrive after your first exchange, each with its reason.</p>
+      </section>
+    </aside>
+  </main>
+
+  <audio id="player" preload="none"></audio>
+  <div id="toast" class="toast" role="alert" hidden></div>
+</body>
+</html>
