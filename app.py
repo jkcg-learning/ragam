@@ -476,6 +476,37 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     def companion_css():
         return send_file(root / 'public/companion.css', mimetype='text/css')
 
+    @app.get('/ragam')
+    def ragam_redirect():
+        return redirect('/ragam/', code=308)
+
+    @app.get('/ragam/')
+    def ragam():
+        return send_file(root / 'public/ragam/index.html')
+
+    @app.get('/ragam/ragam.js')
+    def ragam_js():
+        return send_file(root / 'public/ragam/ragam.js', mimetype='text/javascript')
+
+    @app.get('/ragam/ragam-live.js')
+    def ragam_live_js():
+        return send_file(root / 'public/ragam/ragam-live.js', mimetype='text/javascript')
+
+    @app.get('/ragam/deezer-heart.svg')
+    def ragam_heart():
+        return send_file(root / 'public/ragam/deezer-heart.svg', mimetype='image/svg+xml')
+
+    @app.get('/ragam/ragam.css')
+    def ragam_css():
+        return send_file(root / 'public/ragam/ragam.css', mimetype='text/css')
+
+    @app.get('/ragam/fonts/Figtree-Variable.woff2')
+    def ragam_font():
+        font = root / 'public/ragam/fonts/Figtree-Variable.woff2'
+        if not font.is_file():
+            return error('not_found', 404)
+        return send_file(font, mimetype='font/woff2')
+
     @app.get('/voice-lab')
     def voice_lab():
         return send_file(root / 'public/voice-lab.html')

@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" role="img" aria-label="Animated Deezer heart mark">
+  <defs>
+    <linearGradient id="deezerGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#D9B3FF" />
+      <stop offset="38%" stop-color="#B86BFF" />
+      <stop offset="100%" stop-color="#A238FF" />
+    </linearGradient>
+
+    <filter id="purpleGlow" x="-35%" y="-35%" width="170%" height="170%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blur">
+        <animate attributeName="stdDeviation" values="6;14;6" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" repeatCount="indefinite" />
+      </feGaussianBlur>
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <g transform="translate(200 200)">
+    <g filter="url(#purpleGlow)">
+      <animateTransform attributeName="transform" type="scale" values="1 1;1.03 1.03;1.01 1.01;1.022 1.022;1 1;1.03 1.03;1.01 1.01;1.022 1.022;1 1" keyTimes="0;0.08;0.14;0.22;0.34;0.48;0.54;0.62;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" repeatCount="indefinite" />
+
+      <g transform="translate(-200 -196)" fill="url(#deezerGrad)">
+        <rect x="131" y="146" width="14" height="64" rx="7">
+          <animate attributeName="y" values="146;150.8;146" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="0s" repeatCount="indefinite" />
+          <animate attributeName="height" values="64;54.4;64" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="0s" repeatCount="indefinite" />
+        </rect>
+        <rect x="149" y="119" width="14" height="118" rx="7">
+          <animate attributeName="y" values="119;127.85;119" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-0.45s" repeatCount="indefinite" />
+          <animate attributeName="height" values="118;100.3;118" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-0.45s" repeatCount="indefinite" />
+        </rect>
+        <rect x="167" y="107" width="14" height="154" rx="7">
+          <animate attributeName="y" values="107;118.55;107" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-0.9s" repeatCount="indefinite" />
+          <animate attributeName="height" values="154;130.9;154" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-0.9s" repeatCount="indefinite" />
+        </rect>
+        <rect x="185" y="120" width="14" height="144" rx="7">
+          <animate attributeName="y" values="120;130.8;120" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-1.35s" repeatCount="indefinite" />
+          <animate attributeName="height" values="144;122.4;144" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-1.35s" repeatCount="indefinite" />
+        </rect>
+        <rect x="203" y="130" width="14" height="144" rx="7">
+          <animate attributeName="y" values="130;140.8;130" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-1.8s" repeatCount="indefinite" />
+          <animate attributeName="height" values="144;122.4;144" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-1.8s" repeatCount="indefinite" />
+        </rect>
+        <rect x="221" y="120" width="14" height="144" rx="7">
+          <animate attributeName="y" values="120;130.8;120" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-2.25s" repeatCount="indefinite" />
+          <animate attributeName="height" values="144;122.4;144" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-2.25s" repeatCount="indefinite" />
+        </rect>
+        <rect x="239" y="107" width="14" height="154" rx="7">
+          <animate attributeName="y" values="107;118.55;107" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-2.7s" repeatCount="indefinite" />
+          <animate attributeName="height" values="154;130.9;154" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-2.7s" repeatCount="indefinite" />
+        </rect>
+        <rect x="257" y="119" width="14" height="118" rx="7">
+          <animate attributeName="y" values="119;127.85;119" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-3.15s" repeatCount="indefinite" />
+          <animate attributeName="height" values="118;100.3;118" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-3.15s" repeatCount="indefinite" />
+        </rect>
+        <rect x="275" y="146" width="14" height="64" rx="7">
+          <animate attributeName="y" values="146;150.8;146" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-3.6s" repeatCount="indefinite" />
+          <animate attributeName="height" values="64;54.4;64" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" calcMode="spline" dur="6s" begin="-3.6s" repeatCount="indefinite" />
+        </rect>
+      </g>
+    </g>
+  </g>
+</svg>
