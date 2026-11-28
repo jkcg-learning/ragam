@@ -139,6 +139,17 @@ class CoocTests(unittest.TestCase):
         self.assertIsNone(plain.get('/api/session', base_url=ORIGIN).get_json()['goesWith'])
         self.assertEqual(plain.get('/recommendations?seed=500', base_url=ORIGIN).status_code, 400)  # nothing to search
 
+    def test_seed_fallback_uses_catalogue_genre_without_index(self):
+        catalog = CatalogStub()
+        catalog.search_playlists = lambda query, limit: [{'id': 7, 'title': 'Rock playlist'}] if query == 'Rock' else []
+        client = create_app({}, catalog=catalog).test_client()
+        response = client.get('/recommendations?seed=500&from_seed=1', base_url=ORIGIN)
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data['themes'], ['Rock'])
+        self.assertEqual([track['id'] for track in data['tracks']], ['41'])
+        self.assertEqual(data['tracks'][0]['reason']['themes'][0]['playlists'][0]['id'], '7')
+
 
 if __name__ == '__main__':
     unittest.main()

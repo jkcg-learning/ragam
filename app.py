@@ -1,6 +1,7 @@
 """Local OAuth + Pipe sample. Run a single process on localhost:3000."""
 import base64
 import hashlib
+import hmac
 import json
 import logging
 import math
@@ -13,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from catalog import Catalog, CatalogError
 from cooc import CoocIndex
@@ -28,6 +29,8 @@ ORIGIN = 'http://localhost:3000'
 CALLBACK = ORIGIN + '/callback'
 TOKEN_URL = 'https://oauth.deezer.com/token'
 PIPE_URL = 'https://pipe.deezer.com/api'
+VOICE_SIGNAL_PATH = '/api/voice/webrtc'
+VOICE_WORKER = 'http://127.0.0.1:7861/internal/webrtc'
 COOKIE = 'unaite_sample'
 TUNNEL_COOKIE = 'ragam_tunnel'
 SESSION_TTL = 12 * 3600
@@ -277,6 +280,30 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     llm_ready = bool(llm_url and llm_key and llm_model)
     # Local testing only: /chat without a Deezer login. Off unless DEV_NO_AUTH=1 is set.
     dev_no_auth = settings.get('DEV_NO_AUTH', '').strip() == '1'
+    voice_service_token = configured_setting(settings.get('VOICE_SERVICE_TOKEN', ''))
+    live_voice = (settings.get('RAGAM_LIVE_VOICE', '').strip() == '1'
+                  and len(voice_service_token) >= 16)
+
+    def signal_voice(method, sid, body=None):
+        owner = hmac.digest(voice_service_token.encode(), sid.encode(), 'sha256').hex()
+        outbound = Request(VOICE_WORKER, method=method, data=body, headers={
+            'Authorization': 'Bearer ' + voice_service_token,
+            'X-Ragam-Owner': owner, 'Content-Type': 'application/json',
+        })
+        try:
+            with build_opener(ProxyHandler({}), NoRedirect()).open(outbound, timeout=5) as response:
+                value = json.loads(response.read(65537))
+            return jsonify(value)
+        except HTTPError as exc:
+            exc.close()
+            if exc.code == 409:
+                return error('voice_busy', 409)
+            if exc.code in (400, 404, 413):
+                return error('invalid_voice_request', exc.code)
+            return error('live_voice_unavailable', 503)
+        except (OSError, ValueError):
+            return error('live_voice_unavailable', 503)
+
     # Local testing only: reach the app from a phone through an HTTPS tunnel. Both must be set:
     # PUBLIC_ORIGIN=https://<tunnel host> and TUNNEL_KEY=<16+ random chars>, opened once as /companion?key=<TUNNEL_KEY>.
     public_origin = configured_setting(settings.get('PUBLIC_ORIGIN', '')).rstrip('/')
@@ -388,7 +415,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
                 if sessions[sid].expires <= now():
                     del sessions[sid]
             g.session = sessions.get(g.sid)
-        if request.method == 'POST':
+        if request.method == 'POST' or (request.path == VOICE_SIGNAL_PATH and request.method in ('PATCH', 'DELETE')):
             if request.path == '/voice':
                 request.max_content_length = MAX_VOICE_BODY
             allowed_origins = (ORIGIN, public_origin) if public_origin else (ORIGIN,)
@@ -413,6 +440,8 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
                     g.session.token_expires = 0
                     if request.path == '/logout':
                         sessions.pop(g.sid, None)
+                if live_voice and request.host == 'localhost:3000':
+                    signal_voice('DELETE', g.sid)
 
     @app.after_request
     def response_headers(response):
@@ -492,6 +521,13 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     def ragam_live_js():
         return send_file(root / 'public/ragam/ragam-live.js', mimetype='text/javascript')
 
+    @app.get('/ragam/ragam-voice.js')
+    def ragam_voice():
+        bundle = root / 'dist/ragam-voice.js'
+        if not bundle.is_file():
+            return error('live_voice_unavailable', 404)
+        return send_file(bundle, mimetype='text/javascript')
+
     @app.get('/ragam/deezer-heart.svg')
     def ragam_heart():
         return send_file(root / 'public/ragam/deezer-heart.svg', mimetype='image/svg+xml')
@@ -535,7 +571,33 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
                            sdkAvailable=sdk.is_file(), configured=bool(client_id),
                            expiresAt=int(session.token_expires * 1000) if session.access else None,
                            llmReady=llm_ready, voiceReady=bool(os.environ.get('GRADIUM_API_KEY')),
-                           chatWithoutLogin=dev_no_auth, goesWith='dataset' if cooc_index else None)
+                           chatWithoutLogin=dev_no_auth, goesWith='dataset' if cooc_index else None,
+                           liveVoice=live_voice and request.host == 'localhost:3000')
+
+    @app.route(VOICE_SIGNAL_PATH, methods=['POST', 'PATCH', 'DELETE'])
+    def voice_signal():
+        if not live_voice or request.host != 'localhost:3000':
+            return error('live_voice_unavailable', 404)
+        if request.method == 'DELETE':
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict) or not isinstance(body.get('attempt'), str):
+                return error('invalid_voice_request', 400)
+            return signal_voice('DELETE', g.sid, request.get_data())
+        session = g.session
+        with session.lock:
+            failure = None if dev_no_auth else ensure_token(session)
+            if failure is not None:
+                return failure
+            if not active(session):
+                return error('login_required', 401)
+            generation = session.generation
+        response = signal_voice(request.method, g.sid, request.get_data())
+        with session.lock:
+            still_active = active(session) and generation == session.generation
+        if not still_active:
+            signal_voice('DELETE', g.sid)
+            return error('login_required', 401)
+        return response
 
     @app.post('/login')
     def login():
@@ -666,10 +728,31 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
                                 'cover': (t.get('album') or {}).get('cover_medium') or None}
                                for t in tracks if isinstance(t, dict) and 'id' in t])
 
+    @app.get('/catalog/track/<int:track_id>')
+    def catalogue_facts(track_id):
+        try:
+            track = catalog.track(track_id)
+        except CatalogError:
+            return error('catalog_failed', 502)
+        artist, album = track.get('artist') or {}, track.get('album') or {}
+        facts = {
+            'title': track.get('title'), 'artist': artist.get('name'),
+            'album': album.get('title'), 'duration_seconds': track.get('duration'),
+            'release_date': track.get('release_date'),
+        }
+        if request.args.get('artist') == '1' and artist.get('id'):
+            try:
+                info = catalog.artist(artist['id'])
+                facts['artist_catalogue'] = {'albums_on_deezer': info.get('nb_album'),
+                                             'fans_on_deezer': info.get('nb_fan')}
+            except CatalogError:
+                pass
+        return jsonify({key: value for key, value in facts.items() if value is not None})
+
     @app.get('/recommendations')
     def recommendations():
         """?themes=a,b (or ?q=free text, else the last /chat search) [&artists=a,b&seed=<track id>
-        &mood=calme|neutre|énergique&discover=1&limit=10]"""
+        &mood=calme|neutre|énergique&discover=1&limit=10&from_seed=1]"""
         args = request.args
         profile = {}
         if g.session:
@@ -690,9 +773,14 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
         except ValueError:
             return error('invalid_limit', 400)
         try:
-            return jsonify(recommend(catalog, themes, seed_track_id=seed, mood=args.get('mood') or profile.get('mood'),
-                                     discover=args.get('discover') == '1', profile=profile, limit=limit,
-                                     artists=artists, neighbors=dataset_neighbors if cooc_index else None))
+            result = recommend(catalog, themes, seed_track_id=seed, mood=args.get('mood') or profile.get('mood'),
+                               discover=args.get('discover') == '1', profile=profile, limit=limit,
+                               artists=artists, neighbors=dataset_neighbors if cooc_index else None,
+                               seed_fallback=args.get('from_seed') == '1')
+            app.logger.info('Recommendations seed=%s tracks=%d neighbor_source=%s warnings=%d', seed,
+                            len(result['tracks']), (result['goes_with'] or {}).get('source'),
+                            len(result['warnings']))
+            return jsonify(result)
         except ValueError:
             return error('no_themes', 400)
         except CatalogError:

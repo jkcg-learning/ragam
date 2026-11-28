@@ -292,7 +292,11 @@
   /* ====================================================================== */
   /* States                                                                   */
   /* ====================================================================== */
-  let state = 'idle', currentTrack = null, recTimer = null, recStart = 0, hasPicks = false;
+  let state = 'idle', currentTrack = null, recTimer = null, recStart = 0, hasPicks = false, viewVersion = 0;
+
+  function syncPicksLink() {
+    $('seePicks').hidden = !(body.classList.contains('mode-talk') && hasPicks);
+  }
 
   function setMode(mode) {
     body.classList.remove('mode-empty', 'mode-talk', 'mode-results');
@@ -301,24 +305,34 @@
     const box = $('searchBox'), slot = $('searchSlot'), top = document.querySelector('.top');
     if (mode === 'empty' && box.parentNode !== slot) slot.appendChild(box);
     if (mode !== 'empty' && box.parentNode === slot) top.insertBefore(box, top.querySelector('.top-actions'));
-    $('seePicks').hidden = !(mode === 'talk' && hasPicks && (state === 'playing' || state === 'idle'));
+    syncPicksLink();
   }
 
   const STATUS = { listening: 'Listening', thinking: '', speaking: '', playing: '', idle: '' };
+  const LIVE_STATUS = {connecting: 'Connecting mic…', listening: 'Listening…', thinking: 'Working…', speaking: 'Replying…'};
+  let liveVoice = false;
+  function setVoiceStatus(message) {
+    $('resultsVoiceStatus').textContent = message;
+    if (state === 'thinking' || state === 'connecting') $('statusLine').textContent = message;
+  }
   function setState(next) {
     state = next;
     body.dataset.state = next;
-    if (next === 'listening' || next === 'thinking' || next === 'speaking') setMode('talk');
+    if (!liveVoice && (next === 'listening' || next === 'thinking' || next === 'speaking')) setMode('talk');
     if (!currentTrack && (next === 'idle' || next === 'playing')) setMode('empty');
 
     const mic = $('micBtn');
-    mic.setAttribute('aria-label', next === 'listening' ? 'Stop and send' : 'Start talking');
-    mic.disabled = next === 'thinking' || next === 'speaking';
+    mic.setAttribute('aria-label', liveVoice ? 'End live voice' : next === 'listening' ? 'Stop and send' : 'Start talking');
+    mic.disabled = !liveVoice && (next === 'thinking' || next === 'speaking');
+    $('micLabel').textContent = liveVoice ? 'End voice' : 'Stop & send';
     $('micHint').innerHTML = '';
-    $('micHint').append(...(next === 'listening'
+    $('micHint').append(...(liveVoice
+      ? ['Mic on · ', el('kbd', null, 'Esc'), ' to end']
+      : next === 'listening'
       ? [el('kbd', null, 'Space'), ' ', el('kbd', null, 'Esc'), ' to cancel']
       : ['or press ', el('kbd', null, 'Space')]));
-    $('prompt').textContent = next === 'listening' ? "Go on, I'm listening." : 'Tap and tell me what this does to you';
+    $('prompt').textContent = next === 'listening' ? "Go on, I'm listening."
+      : liveVoice ? 'Talk whenever you’re ready' : 'Tap and tell me what this does to you';
     $('thinkSteps').hidden = next !== 'thinking';
     if (next === 'listening') { showUserWords(''); $('caption').textContent = ''; }
     $('userWords').hidden = !(next === 'thinking' || next === 'speaking') || !$('userWords').textContent;
@@ -328,12 +342,13 @@
       recStart = Date.now();
       const tick = () => { const s = Math.floor((Date.now() - recStart) / 1000); $('statusLine').textContent = `${STATUS.listening} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
       tick(); recTimer = setInterval(tick, 500);
-      audio.duck(true);
+      if (!liveVoice) audio.duck(true);
     } else {
-      $('statusLine').textContent = STATUS[next] || '';
-      audio.duck(false);
+      $('statusLine').textContent = liveVoice ? LIVE_STATUS[next] || '' : STATUS[next] || '';
+      if (!liveVoice) audio.duck(false);
     }
-    $('seePicks').hidden = !(body.classList.contains('mode-talk') && hasPicks && (next === 'playing' || next === 'idle'));
+    if (liveVoice) setVoiceStatus(LIVE_STATUS[next] || 'Mic on');
+    syncPicksLink();
   }
 
   function setVoiceLevel(level, bands) {
@@ -389,12 +404,14 @@
   /* Now playing + preview audio                                             */
   /* ====================================================================== */
   const audio = {
-    node: null, fake: null, fakePos: 0, owner: null,
+    node: null, fake: null, fakePos: 0, owner: null, previewTrack: null,
+    originalVolume: null, ducked: false, fade: null,
     init() {
       this.node = $('previewAudio');
       this.node.addEventListener('timeupdate', () => { if (this.owner === 'hero') this.progress(this.node.currentTime, this.node.duration || 30); });
-      this.node.addEventListener('ended', () => { this.setPaused(true); emit('previewEnded', this.owner === 'hero' ? currentTrack : this.owner); });
+      this.node.addEventListener('ended', () => { this.setPaused(true); emit('previewEnded', this.previewTrack); });
       $('npPlay').addEventListener('click', () => this.toggleHero());
+      $('npReplay').addEventListener('click', () => this.replay());
     },
     progress(pos, dur) {
       $('npProgress').style.width = `${clamp(pos / (dur || 30), 0, 1) * 100}%`;
@@ -402,44 +419,89 @@
     },
     setPaused(p) {
       body.classList.toggle('is-paused', p);
-      $('npPlay').setAttribute('aria-label', p ? 'Play preview' : 'Pause preview');
+      const ended = p && this.node.ended;
+      $('npPlay').setAttribute('aria-label', ended ? 'Replay preview' : p ? 'Play preview' : 'Pause preview');
+      $('npReplay').hidden = !ended;
       if (p && state === 'playing') { /* stay in playing: the companion is still ready */ }
     },
     playHero(track) {
-      this.stopAll(); this.owner = 'hero';
-      if (track && track.preview) { this.node.src = track.preview; this.node.play().catch(() => this.setPaused(true)); }
-      else { this.fakePos = 0; this.fake = setInterval(() => { this.fakePos += 0.25; this.progress(this.fakePos, 30); if (this.fakePos >= 30) { this.stopAll(); this.setPaused(true); } }, 250); }
+      this.stopAll(); this.owner = 'hero'; this.previewTrack = track;
+      this.progress(0, 30);
       this.setPaused(false);
+      if (track && track.preview) {
+        this.node.src = track.preview;
+        return this.node.play().then(() => true, () => {
+          if (this.previewTrack === track) this.setPaused(true);
+          return false;
+        });
+      }
+      else { this.fakePos = 0; this.fake = setInterval(() => { this.fakePos += 0.25; this.progress(this.fakePos, 30); if (this.fakePos >= 30) { this.stopAll(); this.setPaused(true); } }, 250); }
+      return Promise.resolve(false);
     },
     toggleHero() {
       if (this.owner !== 'hero') return this.playHero(currentTrack);
+      if (this.node.ended) return this.replay();
       const paused = body.classList.contains('is-paused');
       if (currentTrack && currentTrack.preview) { if (paused) this.node.play(); else this.node.pause(); }
       else if (paused) { this.fake = setInterval(() => { this.fakePos += 0.25; this.progress(this.fakePos, 30); if (this.fakePos >= 30) { this.stopAll(); this.setPaused(true); } }, 250); }
       else clearInterval(this.fake);
       this.setPaused(!paused);
     },
+    replay() {
+      if (!this.previewTrack?.preview) return false;
+      const track = this.previewTrack;
+      const playback = this.playHero(track);
+      emit('replay', track);
+      return playback;
+    },
     playPick(pick, li) {
       document.querySelectorAll('.pick.is-playing').forEach((n) => n.classList.remove('is-playing'));
       if (this.owner === pick) { this.stopAll(); this.owner = null; return; }
-      this.stopAll(); this.setPaused(true); this.owner = pick; li.classList.add('is-playing');
+      this.stopAll(); this.setPaused(true); this.owner = pick; this.previewTrack = pick; li.classList.add('is-playing');
       if (pick.preview) { this.node.src = pick.preview; this.node.play().catch(() => {}); }
     },
     stopAll() { clearInterval(this.fake); this.node.pause(); },
-    duck(on) { this.node.volume = on ? 0.2 : 1; }
+    duck(on) {
+      if (on === this.ducked) return;
+      this.ducked = on;
+      cancelAnimationFrame(this.fade);
+      const from = this.node.volume;
+      this.originalVolume ??= from;
+      const target = on ? this.originalVolume * 0.25 : this.originalVolume;
+      const started = performance.now();
+      const step = (now) => {
+        const fraction = clamp((now - started) / 160, 0, 1);
+        this.node.volume = from + (target - from) * fraction;
+        if (fraction < 1) this.fade = requestAnimationFrame(step);
+        else if (!on) this.originalVolume = null;
+      };
+      this.fade = requestAnimationFrame(step);
+    }
   };
 
+  function playerSnapshot() {
+    const track = audio.previewTrack || currentTrack;
+    const node = audio.node;
+    const playback = !track?.preview || node.error ? 'unavailable' :
+      node.ended ? 'ended' : node.paused ? 'paused' : node.readyState < 3 ? 'loading' : 'playing';
+    return {track: track ? {id: String(track.id), title: track.title, artist: track.artist || ''} : null, playback};
+  }
+
   function setTrack(track) {
+    viewVersion += 1;
     currentTrack = track;
     $('npTitle').textContent = track.title;
     $('npArtist').textContent = track.artist;
     $('npCover').setAttribute('aria-label', `Cover of ${track.title} by ${track.artist}`);
     setCover($('npCover'), track.cover, track.title + track.artist);
     setCover($('bgCover'), track.cover, track.title + track.artist);
-    $('caption').textContent = ''; showUserWords('');
+    if (!liveVoice) { $('caption').textContent = ''; showUserWords(''); }
     hasPicks = false; $('picks').textContent = ''; $('resonanceMini').hidden = true;
-    setMode('talk'); setState('playing');
-    audio.playHero(track);
+    $('understood').hidden = true; $('picksEmpty').hidden = true;
+    $('picksSub').textContent = 'Recommended from your listening';
+    setMode('talk');
+    if (!liveVoice) setState('playing');
+    return audio.playHero(track);
   }
 
   /* ====================================================================== */
@@ -448,17 +510,23 @@
   const SENTIMENT = { like: ['You love it', 'like'], dislike: ['Not your thing', 'dislike'], mixed: ['Mixed feelings', 'mixed'], neutral: ['Neutral', ''] };
   const ASPECT = { lyrical: 'Lyrics', musical: 'Music', emotional: 'Emotion' };
 
-  function showUnderstood(turn, voiceMood) {
+  function showUnderstood(turn, voiceMood, focus = true) {
     const r = turn.resonance || {}, p = turn.preferences || {}, s = turn.search || {};
     $('uTheme').textContent = r.theme ? `“${r.theme}”` : '';
     $('uAspect').querySelectorAll('span').forEach((n) => n.classList.toggle('on', n.dataset.v === r.aspect));
     $('uScope').querySelectorAll('span').forEach((n) => n.classList.toggle('on', n.dataset.v === r.scope));
-    const [sl, sc] = SENTIMENT[p.sentiment] || SENTIMENT.neutral;
+    const [sl, sc] = turn.comparison ? ['Compared', ''] : SENTIMENT[p.sentiment] || SENTIMENT.neutral;
     const sent = $('uSentiment'); sent.textContent = sl; sent.className = 'chip ' + sc;
-    const vm = voiceMood || { label: 'neutral', arousal: 0.5 };
-    $('uVoice').textContent = `Voice: ${vm.label}`;
-    $('uEnergy').style.width = `${clamp(vm.arousal, 0, 1) * 100}%`;
-    $('uEnergyLabel').textContent = vm.label;
+    const hasEnergy = Number.isFinite(voiceMood?.arousal);
+    $('uVoice').hidden = !hasEnergy;
+    $('uVoice').textContent = hasEnergy ? `Voice: ${voiceMood.label}` : '';
+    $('uEnergy').closest('.u-field').hidden = !hasEnergy;
+    $('uEnergy').style.width = `${hasEnergy ? clamp(voiceMood.arousal, 0, 1) * 100 : 0}%`;
+    $('uEnergyLabel').textContent = hasEnergy ? voiceMood.label : '';
+    $('uAspect').closest('.u-field').hidden = !r.aspect;
+    $('uScope').closest('.u-field').hidden = !r.scope;
+    $('uComparison').textContent = turn.comparison || '';
+    $('uComparison').hidden = !turn.comparison;
     $('uQuote').textContent = r.listener_words ? `“${r.listener_words}”` : '';
     $('uQuote').hidden = !r.listener_words;
     const chips = $('uThemes'); chips.textContent = '';
@@ -468,9 +536,9 @@
     $('resonanceMini').hidden = !r.theme;
     $('resonanceMiniTheme').textContent = r.theme ? `“${r.theme}”` : '';
     $('resonanceMiniMeta').textContent = [ASPECT[r.aspect], r.scope === 'lasting' ? 'lasting taste' : 'just right now', sl.toLowerCase()].filter(Boolean).join(' · ');
-    $('picksSub').textContent = r.theme ? `Songs that share “${r.theme}”` : 'Songs that share it';
-    setMode('results');
-    const u = $('understood'); u.style.animation = 'none'; void u.offsetWidth; u.style.animation = '';
+    $('picksSub').textContent = r.theme ? `Songs that share “${r.theme}”` : 'Recommended from your listening';
+    if (focus) setMode('results');
+    const u = $('understood'); u.hidden = false; u.style.animation = 'none'; void u.offsetWidth; u.style.animation = '';
   }
 
   /* ====================================================================== */
@@ -532,7 +600,10 @@
       const open = why.hidden; why.hidden = !open; reason.hidden = open;
       whyBtn.textContent = open ? 'Hide why' : 'Why this pick?'; whyBtn.setAttribute('aria-expanded', String(open));
     });
-    play.addEventListener('click', () => { audio.playPick(p, li); emit('play', p); });
+    play.addEventListener('click', () => {
+      if ((handlers.play || []).length) emit('play', p);
+      else audio.playPick(p, li);
+    });
     like.addEventListener('click', () => feedback(li, p, 'like'));
     dislike.addEventListener('click', () => feedback(li, p, 'dislike'));
     talk.addEventListener('click', () => { emit('talk', p); setTrack(p); emit('track', p); });
@@ -550,23 +621,26 @@
     await wait(440);
     const results = emit(kind, p);
     const next = await Promise.resolve(results.find((r) => Array.isArray(r) || (r && r.then)));
-    if (Array.isArray(next)) renderPicks(next);
+    if (Array.isArray(next)) renderPicks(next, false);
     else if (!(handlers[kind] || []).length) renderPicks(picks.filter((x) => x !== p));
   }
 
-  function renderPicks(list) {
+  function renderPicks(list, focus = true) {
     picks = Array.isArray(list) ? list.slice() : [];
     setPicksLoading(false);
     const ul = $('picks'); ul.textContent = '';
     picks.forEach((p, i) => ul.append(buildPick(p, i)));
+    $('picksEmpty').hidden = picks.length > 0;
     hasPicks = picks.length > 0;
-    if (hasPicks && state !== 'listening' && state !== 'thinking' && state !== 'speaking') setMode('results');
+    if (focus && hasPicks && state !== 'listening' && state !== 'thinking' && state !== 'speaking') setMode('results');
+    syncPicksLink();
   }
-  function setPicksLoading(on) {
+  function setPicksLoading(on, focus = true) {
     $('picksLoading').hidden = !on;
     $('picks').hidden = on;
     $('picks').setAttribute('aria-busy', String(!!on));
-    if (on) setMode('results');
+    if (on && focus) setMode('results');
+    if (on) $('picksEmpty').hidden = true;
   }
 
   /* ====================================================================== */
@@ -676,7 +750,7 @@
     const s = q.toLowerCase();
     return all.filter((t) => (t.title + ' ' + t.artist).toLowerCase().includes(s)).slice(0, 6);
   };
-  let results = [], active = -1, searchSeq = 0;
+  let results = [], active = -1, searchSeq = 0, searchTimer, searchRequest;
   function renderResults(list) {
     results = list; active = list.length ? 0 : -1;
     const ul = $('searchResults'); ul.textContent = '';
@@ -694,18 +768,41 @@
   }
   function pickResult(i) {
     const t = results[i]; if (!t) return;
-    renderResults([]); $('searchInput').value = ''; $('searchInput').blur();
+    clearSearch(); $('searchInput').value = ''; $('searchInput').blur();
     setTrack(t); emit('track', t);
   }
+  function setSearchStatus(message) {
+    $('searchStatus').textContent = message;
+    $('searchStatus').hidden = !message;
+  }
+  function clearSearch() {
+    searchSeq += 1;
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+    searchRequest = null;
+    renderResults([]);
+    setSearchStatus('');
+  }
   function initSearch() {
-    const input = $('searchInput'); let timer;
+    const input = $('searchInput');
     input.addEventListener('input', () => {
-      clearTimeout(timer);
-      const q = input.value.trim(); if (!q) return renderResults([]);
-      timer = setTimeout(async () => {
-        const seq = ++searchSeq;
-        try { const list = await searchProvider(q); if (seq === searchSeq) renderResults(list || []); }
-        catch (e) { showToast('down'); }
+      viewVersion += 1;
+      clearSearch();
+      const q = input.value.trim();
+      if (!q) return;
+      const seq = searchSeq;
+      setSearchStatus('Searching…');
+      searchTimer = setTimeout(async () => {
+        const request = new AbortController();
+        searchRequest = request;
+        try {
+          const list = await searchProvider(q, request.signal);
+          if (seq !== searchSeq || document.activeElement !== input) return;
+          setSearchStatus(list?.length ? '' : 'No tracks found');
+          renderResults(list || []);
+        } catch {
+          if (seq === searchSeq && document.activeElement === input) setSearchStatus('Search unavailable. Try again.');
+        }
       }, 150);
     });
     input.addEventListener('keydown', (e) => {
@@ -715,9 +812,12 @@
         document.querySelectorAll('#searchResults li').forEach((li, i) => li.setAttribute('aria-selected', String(i === active)));
         input.setAttribute('aria-activedescendant', `sr-${active}`);
       } else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); pickResult(active); }
-      else if (e.key === 'Escape') { renderResults([]); }
+      else if (e.key === 'Escape' && (input.value || results.length || !$('searchStatus').hidden)) {
+        e.preventDefault(); e.stopPropagation();
+        input.value = ''; clearSearch();
+      }
     });
-    input.addEventListener('blur', () => setTimeout(() => renderResults([]), 120));
+    input.addEventListener('blur', clearSearch);
   }
   function renderSuggestions(list) {
     const box = $('suggestions'); box.textContent = '';
@@ -735,15 +835,17 @@
   /* ====================================================================== */
   function toggleMic() {
     if (!currentTrack) return $('searchInput').focus();
+    if (liveVoice) { emit('micStop'); return; }
     if (state === 'listening') { setState('thinking'); setThinkingStep('heard'); emit('micStop'); }
     else if (state === 'playing' || state === 'idle') { setState('listening'); emit('micStart'); }
   }
-  function cancelMic() { if (state === 'listening') { setState('playing'); emit('micCancel'); } }
+  function cancelMic() { if (liveVoice || state === 'listening') { setState('playing'); emit('micCancel'); } }
 
   function wire() {
     $('micBtn').addEventListener('click', toggleMic);
-    $('talkAgain').addEventListener('click', () => { setMode('talk'); setState('listening'); emit('micStart'); });
-    $('seePicks').addEventListener('click', () => setMode('results'));
+    $('talkAgain').addEventListener('click', () => { viewVersion += 1; setMode('talk'); if (!liveVoice) toggleMic(); });
+    $('seePicks').addEventListener('click', () => { viewVersion += 1; setMode('results'); });
+    $('resultsVoiceEnd').addEventListener('click', () => emit('micStop'));
     $('profileToggle').addEventListener('click', () => toggleProfile());
     $('profileClose').addEventListener('click', () => { toggleProfile(false); $('profileToggle').focus(); });
     $('refreshPicks').addEventListener('click', () => emit('refresh'));
@@ -822,6 +924,19 @@
   window.ui = {
     on, off,
     setState,                 // 'idle' | 'playing' | 'listening' | 'thinking' | 'speaking'
+    setLiveVoice: (active) => {
+      liveVoice = active;
+      body.classList.toggle('live-voice', active);
+      $('resultsVoice').hidden = !active;
+    },
+    setVoiceStatus,
+    get viewVersion() { return viewVersion; },
+    get searchFocused() { return document.activeElement === $('searchInput'); },
+    playerSnapshot,
+    replayPreview: () => audio.replay(),
+    pausePreview: () => { audio.node.pause(); audio.setPaused(true); },
+    showPicks: () => setMode('results'),
+    duckMusic: (duck) => audio.duck(duck),
     setVoiceLevel,            // (0..1, bands[] 0..1) — call per animation frame while recording / speaking
     attachAnalyser,           // (AnalyserNode | null) — or let the orb read a Web Audio analyser itself
     setTrack,                 // ({title, artist, cover, preview})

@@ -108,6 +108,9 @@ class Catalog:
     def album(self, album_id):
         return self._get(f'/album/{self._id(album_id)}')
 
+    def artist(self, artist_id):
+        return self._get(f'/artist/{self._id(artist_id)}')
+
     def album_genres(self, album_id):
         genres = self.album(album_id).get('genres', {}).get('data', [])
         return [g['name'] for g in genres if isinstance(g, dict) and isinstance(g.get('name'), str)]

@@ -86,6 +86,25 @@ class LearningTests(unittest.TestCase):
         self.assertEqual((mood['energy'], mood['positivity']), (0.7, 0.4))
         self.assertEqual([p['corrected'] for p in mood['history']], [False, True])
 
+    def test_comparison_scores_both_artists_without_recording_a_dislike(self):
+        response = self.post('/feedback', {
+            'type': 'compare', 'track_id': '12', 'other_track_id': '10',
+            'artist_id': '102', 'other_artist_id': '100',
+            'note': 'I prefer this one because of the drums.',
+            'intent': {'themes': ['drums']},
+            'resonance': {'id': 'comparison-1', 'theme': 'drums', 'aspect': 'musical', 'scope': 'lasting'},
+            'mood': {'energy': 0.55},
+        })
+        self.assertEqual(response.status_code, 200)
+        profile = response.get_json()['profile']
+        self.assertEqual(profile['track_scores'], {'12': 0.75, '10': -0.25})
+        self.assertEqual(profile['artist_scores'], {'102': 0.75, '100': -0.25})
+        self.assertEqual(profile['artists']['rejected'], [])
+        self.assertEqual(profile['exclude'], [])
+        self.assertEqual(profile['events'][-1]['other_track_id'], '10')
+        self.assertEqual(profile['resonances'][0]['track_id'], '12')
+        self.assertEqual(profile['mood']['history'][-1]['energy'], 0.55)
+
     def test_forget_removes_resonance_and_its_events(self):
         self.add_resonance()
         self.post('/feedback', {'type': 'accept', 'resonance_id': 'r1'})

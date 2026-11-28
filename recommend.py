@@ -120,7 +120,7 @@ MAX_NEIGHBORS = 8       # neighbours matched to Deezer per request (each costs o
 
 
 def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False, profile=None,
-              limit=10, playlists_per_theme=4, workers=8, artists=None, neighbors=None):
+              limit=10, playlists_per_theme=4, workers=8, artists=None, neighbors=None, seed_fallback=False):
     """artists: names proposed by the LLM. Only those the catalogue returns are used.
 
     neighbors: optional callable(seed_view) -> {'source': 'dataset' | 'trackmix', 'with': seed title,
@@ -134,7 +134,7 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
     weights = {t: 1.0 for t in themes}
     if mood in MOOD_QUERIES and MOOD_QUERIES[mood].lower() not in {t.lower() for t in themes}:
         weights[MOOD_QUERIES[mood]] = 0.5
-    if not weights and not artists and not (neighbors and seed_track_id is not None):
+    if not weights and not artists and not (seed_track_id is not None and (neighbors or seed_fallback)):
         raise ValueError('no_themes')
 
     warnings, seed, seed_genres = [], None, []
@@ -151,6 +151,11 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
             except CatalogError:
                 warnings.append('seed_genre_unavailable')
             seed['genres'] = seed_genres
+
+    if seed_fallback and not weights and not artists and seed:
+        # A first listen has no conversation themes yet. Use the catalogue's
+        # genre (or artist) as the playlist query and keep the normal ranking.
+        weights.update(dict.fromkeys(clean_themes(seed_genres[:2] or [seed['artist']['name']]), 1.0))
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         def playlists_for(theme):
