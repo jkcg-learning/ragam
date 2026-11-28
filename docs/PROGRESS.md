@@ -2,6 +2,8 @@
 
 Voice-driven music companion — Unaite × Deezer hackathon, Track 1 (listening personalisation with generative AI). Demo on Sunday 29 Nov 2026, in the afternoon.
 
+[Version française](PROGRESS.fr.md)
+
 **State of `main` at `d45a1bf` (Sat 28 Nov, 16:18).** CI is green (`test` job), and all 50 Python tests and 4 Node tests pass.
 
 ## Summary
