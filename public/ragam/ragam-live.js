@@ -89,7 +89,7 @@
     return {id: String(t.id), title: t.title, artist: t.artist?.name || '', artistId: String(t.artist?.id || ''),
       genres: t.genres || [], cover: t.album?.cover || null, preview: t.preview || null,
       discovery: !!t.discovery, reason: t.reason || {themes: []},
-      source: t.reason?.suggested_artist ? 'artist' : 'playlist'};
+      source: t.reason?.goes_with?.source === 'trackmix' ? 'mix' : t.reason?.suggested_artist ? 'artist' : 'playlist'};
   }
   function trackFields(t) {
     return {track_id: t.id && /^\d+$/.test(t.id) ? t.id : '', artist_id: t.artistId && /^\d+$/.test(t.artistId) ? t.artistId : '',

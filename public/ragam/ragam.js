@@ -479,7 +479,8 @@
   let picks = [];
 
   function reasonChips(p) {
-    const out = [], r = p.reason || {};
+    const out = [], r = p.reason || {}, near = r.goes_with;
+    if (near) out.push(near.source === 'dataset' ? `Often with “${near.with}” · ${near.count} playlists` : `In the Deezer mix of “${near.with}”`);
     (r.themes || []).forEach((t) => {
       const n = (t.playlists || []).length;
       out.push(n === 1 ? `“${t.theme}” · ${t.playlists[0].title}` : `“${t.theme}” · ${n} playlists`);
@@ -489,7 +490,10 @@
   }
   function whySentence(p) {
     if (p.why) return p.why;
-    const r = p.reason || {}, parts = [];
+    const r = p.reason || {}, parts = [], near = r.goes_with;
+    if (near) parts.push(near.source === 'dataset'
+      ? `It's often in the same playlists as “${near.with}” (${near.count} of the ${near.total} that contain it).`
+      : `It's in Deezer's mix of “${near.with}”.`);
     const t = (r.themes || [])[0];
     if (t) {
       const pl = t.playlists || [];
