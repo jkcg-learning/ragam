@@ -3,43 +3,59 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Voice lab — voix et recommandations</title>
+  <title>Voice lab — boucle complète</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <main>
     <h1>Voice lab</h1>
-    <p>Test de <code>POST /voice</code>, <code>GET /recommendations</code> et <code>POST /speak</code>. <a href="/">Retour à l'app</a></p>
+    <p>Toute la boucle sans lecteur Deezer : morceau → voix → <code>/chat</code> → <code>/recommendations</code> → réponse vocale. Pour <code>/chat</code> sans connexion Deezer, mettez <code>DEV_NO_AUTH=1</code> dans <code>.env</code>. <a href="/">Retour à l'app</a></p>
 
     <section>
-      <h2>1. Parler</h2>
+      <h2>1. Morceau en cours</h2>
+      <form id="track-form"><label for="track-query">Artiste ou titre</label>
+        <div class="search"><input id="track-query" value="Pink Floyd Time" maxlength="120"><button id="track-search">Chercher</button></div>
+      </form>
+      <ul id="track-results"></ul>
+      <p><strong>En cours :</strong> <span id="current">aucun</span></p>
+      <audio id="current-audio" controls preload="none" hidden></audio>
+    </section>
+
+    <section>
+      <h2>2. Parler ou écrire</h2>
       <button id="record" type="button">Appuyer pour parler</button>
       <select id="lang" aria-label="Langue">
         <option value="fr">Français</option><option value="en">English</option><option value="any">Auto</option>
       </select>
+      <form id="text-form"><label for="text">Ou écrivez</label>
+        <div class="search"><input id="text" maxlength="1000" placeholder="Ça me trouble, pas juste triste"><button id="send">Envoyer</button></div>
+      </form>
       <p id="voice-status" role="status"></p>
       <p><strong>Transcription :</strong> <span id="transcript">—</span></p>
-      <p><strong>Humeur :</strong> <span id="mood">—</span></p>
-      <pre id="mood-details"></pre>
+      <p id="sent-wrap" hidden><strong>Ce qui a été envoyé :</strong> <audio id="sent" controls></audio> <span id="level" class="hint"></span></p>
+      <p><strong>Humeur de la voix :</strong> <span id="mood">—</span></p>
+      <details><summary>Détail de l'humeur</summary><pre id="mood-details"></pre></details>
     </section>
 
     <section>
-      <h2>2. Recommander</h2>
-      <label>Thèmes (séparés par des virgules) <input id="themes" size="50"></label>
-      <label>Morceau de départ (id) <input id="seed" size="12" inputmode="numeric"></label>
-      <label><input id="discover" type="checkbox"> Découverte hors du genre de départ</label>
+      <h2>3. Conversation</h2>
+      <label><input id="speak-reply" type="checkbox" checked> Lire la réponse à voix haute</label>
+      <div id="chat-log" aria-live="polite"></div>
+      <p id="chat-prefs" class="hint"></p>
+      <p id="chat-status" role="status"></p>
+    </section>
+
+    <section>
+      <h2>4. Recommandations</h2>
+      <label>Thèmes <input id="themes" size="50"></label>
+      <label>Artistes <input id="artists" size="30"></label>
+      <label><input id="discover" type="checkbox" checked> Découverte hors du genre de départ</label>
       <button id="recommend" type="button">Recommander</button>
       <p id="reco-status" role="status"></p>
       <ol id="tracks"></ol>
     </section>
-
-    <section>
-      <h2>3. Réponse vocale</h2>
-      <input id="say" size="60" value="Voici quelques morceaux qui parlent du temps qui passe.">
-      <button id="speak" type="button">Lire</button>
-      <p id="speak-status" role="status"></p>
-    </section>
   </main>
+  <script src="/wav.js"></script>
   <script src="/voice-lab.js"></script>
 </body>
 </html>

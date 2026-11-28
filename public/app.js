@@ -15,6 +15,12 @@ const messages = {
   llm_failed: 'La conversation a échoué. Réessayez.',
   stt_unavailable: 'La transcription vocale n’est pas encore branchée. Écrivez votre retour.',
   stt_failed: 'La transcription a échoué. Réessayez ou écrivez votre retour.',
+  stt_empty: 'Rien n’a été entendu. Rapprochez-vous du micro et réessayez.',
+  mic_denied: 'Le micro est inaccessible. Autorisez-le dans le navigateur.',
+  gradium_not_configured: 'Renseignez GRADIUM_API_KEY dans .env, puis redémarrez.',
+  audio_too_short: 'Message trop court. Parlez au moins une seconde.',
+  catalog_failed: 'Le catalogue Deezer n’a pas répondu. Réessayez.',
+  no_themes: 'Pas encore de thème à chercher. Dites ce qui vous touche dans ce titre.',
 };
 function fail(error) {
   // Upstream/SDK errors can contain credentials: only display known fixed messages.
@@ -144,7 +150,7 @@ function trackPayload() {
 function syncChat() {
   const ready = !!(session?.authenticated && selectedTrack) && !talking;
   $('chat-send').disabled = !ready;
-  $('chat-talk').disabled = !ready;
+  $('chat-talk').disabled = !ready && !recording;
   $('chat-status').textContent = !session?.authenticated
     ? 'Connectez-vous pour réagir à la musique.'
     : !selectedTrack
@@ -166,45 +172,91 @@ function renderChat(turns, preferences) {
     ? ['Préférences', preferences.sentiment, preferences.mood, artists, themes, preferences.notes].filter(Boolean).join(' · ')
     : '';
 }
-async function sendChat(text) {
+const VOICE_MOODS = ['calme', 'neutre', 'énergique'];
+async function sendChat(text, voiceMood) {
   const track = trackPayload();
   if (!track || !text.trim()) return;
   $('message').textContent = '';
   $('chat-send').disabled = true;
   $('chat-talk').disabled = true;
   try {
-    const data = await post('/chat', {text: text.trim(), track});
+    const payload = {text: text.trim(), track};
+    if (VOICE_MOODS.includes(voiceMood)) payload.voice_mood = voiceMood;
+    const data = await post('/chat', payload);
     $('chat-text').value = '';
     renderChat(data.turns, data.preferences && {...data.preferences, searchThemes: data.search?.themes});
+    await loadRecommendations(data.search, track.id);
   } catch (error) {fail(error);} finally {syncChat();}
 }
+function recommendationItem(track) {
+  const li = document.createElement('li');
+  const head = document.createElement('strong');
+  head.textContent = track.title + ' · ' + track.artist.name;
+  const meta = document.createElement('p');
+  meta.className = 'hint';
+  meta.textContent = [track.genres.join(', '), track.discovery ? 'découverte hors du genre de départ' : ''].filter(Boolean).join(' · ');
+  const reason = document.createElement('p');
+  reason.textContent = track.reason.text;
+  li.append(head, meta, reason);
+  if (track.preview) {
+    const audio = document.createElement('audio');
+    audio.controls = true; audio.preload = 'none'; audio.src = track.preview;
+    li.append(audio);
+  }
+  const choose = document.createElement('button');
+  choose.type = 'button'; choose.className = 'secondary'; choose.textContent = 'Écouter en entier';
+  choose.onclick = () => selectTrack({id: track.id, title: track.title, artistName: track.artist.name});
+  li.append(choose);
+  return li;
+}
+async function loadRecommendations(search, seedId) {
+  const params = new URLSearchParams({discover: '1', limit: '6'});
+  if (search?.themes?.length) params.set('themes', search.themes.join(','));
+  if (search?.artists?.length) params.set('artists', search.artists.join(','));
+  if (/^\d+$/.test(seedId)) params.set('seed', seedId);
+  $('reco-status').textContent = 'Recherche dans le catalogue Deezer…';
+  try {
+    const response = await originalFetch('/recommendations?' + params, {credentials: 'same-origin'});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'catalog_failed');
+    $('recos').replaceChildren(...data.tracks.map(recommendationItem));
+    $('reco-status').textContent = data.tracks.length
+      ? 'Thèmes cherchés : ' + data.themes.join(', ') + '. Chaque raison cite les playlists Deezer qui la justifient.'
+      : 'Aucun morceau trouvé pour ces thèmes. Précisez ce qui vous touche.';
+  } catch (error) {
+    $('reco-status').textContent = messages[error.message] || messages.catalog_failed;
+  }
+}
 $('chat-form').addEventListener('submit', event => {event.preventDefault(); sendChat($('chat-text').value);});
+let recording = null;
 $('chat-talk').onclick = async () => {
-  if (talking || !trackPayload()) return;
+  if (!recording) {
+    if (talking || !trackPayload()) return;
+    if (player) player.pause();  // The music would leak into the mic.
+    try {recording = await WavRecorder.start();} catch {fail(new Error('mic_denied')); return;}
+    $('chat-talk').textContent = 'Envoyer la voix';
+    $('chat-send').disabled = true;
+    $('chat-status').textContent = 'Écoute… cliquez sur « Envoyer la voix » quand vous avez fini (15 s maximum).';
+    recording.timer = setTimeout(() => $('chat-talk').click(), 15000);
+    return;
+  }
+  const current = recording;
+  recording = null;
+  clearTimeout(current.timer);
+  $('chat-talk').textContent = 'Parler';
   talking = true;
   syncChat();
-  $('chat-status').textContent = 'Écoute… parlez quelques secondes.';
-  let stream;
+  $('chat-status').textContent = 'Transcription…';
   try {
-    stream = await navigator.mediaDevices.getUserMedia({audio: true});
-    const mime = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
-    const recorder = new MediaRecorder(stream, mime ? {mimeType: mime} : undefined);
-    const chunks = [];
-    recorder.ondataavailable = event => {if (event.data.size) chunks.push(event.data);};
-    const stopped = new Promise(resolve => {recorder.onstop = resolve;});
-    recorder.start();
-    await new Promise(resolve => setTimeout(resolve, 4000));
-    if (recorder.state !== 'inactive') recorder.stop();
-    await stopped;
-    const blob = new Blob(chunks, {type: recorder.mimeType || 'audio/webm'});
-    if (!blob.size || blob.size > 60000) throw new Error('stt_failed');
-    const response = await originalFetch('/voice', {method: 'POST', credentials: 'same-origin',
-      headers: {'Content-Type': blob.type || 'audio/webm', 'X-CSRF-Token': session.csrf}, body: blob});
+    const blob = await current.stop();
+    const response = await originalFetch('/voice?lang=fr', {method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'audio/wav', 'X-CSRF-Token': session.csrf}, body: blob});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'stt_failed');
-    await sendChat(data.transcript);
+    if (!data.transcript) throw new Error('stt_empty');
+    $('chat-text').value = data.transcript;
+    await sendChat(data.transcript, data.mood?.label);
   } catch (error) {fail(error);} finally {
-    if (stream) stream.getTracks().forEach(item => item.stop());
     talking = false;
     syncChat();
   }

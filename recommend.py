@@ -11,8 +11,11 @@ Session profile contract (filled by /feedback and /chat):
         'exclude': ['<track id>', ...],          # already played or rejected
     }
 """
+import math
 import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 
 from catalog import CatalogError
 
@@ -27,6 +30,31 @@ chanson chansons truc bien très plus moins peu fait faire mettre mets met peux 
 i me my you your the a an and or of to in on for with is are be it this that some something want would like listen
 music song songs track tracks play please just really
 '''.split())
+
+
+def _norm(name):
+    name = unicodedata.normalize('NFKD', str(name).casefold())
+    return ''.join(ch for ch in name if ch.isalnum())
+
+
+def best_artist(name, results, min_similarity=0.6):
+    """Pick the catalogue artist a (possibly misheard) name most likely means.
+
+    Similarity of the spelling counts most; popularity breaks near-ties, so
+    'Stromay' resolves to Stromae (3.5 M fans) rather than a 3-fan 'Stromay'.
+    """
+    target, best, best_score = _norm(name), None, 0.0
+    for artist in results:
+        if not isinstance(artist, dict) or 'id' not in artist or not artist.get('name'):
+            continue
+        similarity = SequenceMatcher(None, target, _norm(artist['name'])).ratio()
+        if similarity < min_similarity:
+            continue
+        fans = artist.get('nb_fan') if isinstance(artist.get('nb_fan'), int) else 0
+        score = 0.75 * similarity + 0.25 * min(1.0, math.log10(fans + 1) / 7)
+        if score > best_score:
+            best, best_score = artist, score
+    return best
 
 
 def clean_themes(themes):
@@ -63,8 +91,11 @@ def _track_view(track):
     }
 
 
-def _reason_text(view, hits, discovery, seed_genres):
+def _reason_text(view, hits, discovery, seed_genres, suggested=None):
     parts = []
+    if suggested:
+        said = '' if _norm(suggested['said']) == _norm(suggested['name']) else f'« {suggested["said"]} », '
+        parts.append(f'artiste évoqué dans la conversation ({said}retrouvé comme {suggested["name"]} dans le catalogue Deezer)')
     for theme, playlists in hits.items():
         names = list(dict.fromkeys(p['title'].strip() for p in playlists))
         titles = ', '.join(f'« {n} »' for n in names[:3]) + (f' et {len(names) - 3} autre(s)' if len(names) > 3 else '')
@@ -77,26 +108,31 @@ def _reason_text(view, hits, discovery, seed_genres):
 
 
 def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False, profile=None,
-              limit=10, playlists_per_theme=6, workers=8):
+              limit=10, playlists_per_theme=4, workers=8, artists=None):
+    """artists: names proposed by the LLM. Only those the catalogue returns are used."""
     themes = clean_themes(themes)
+    artists = [a.replace('"', '') for a in clean_themes(artists)]
     profile = profile or {}
     weights = {t: 1.0 for t in themes}
     if mood in MOOD_QUERIES and MOOD_QUERIES[mood].lower() not in {t.lower() for t in themes}:
         weights[MOOD_QUERIES[mood]] = 0.5
-    if not weights:
+    if not weights and not artists:
         raise ValueError('no_themes')
 
     warnings, seed, seed_genres = [], None, []
     excluded = {str(x) for x in profile.get('exclude', [])}
     if seed_track_id is not None:
-        seed_track = catalog.track(seed_track_id)
-        seed = _track_view(seed_track)
-        excluded.add(seed['id'])
+        excluded.add(str(seed_track_id))
         try:
-            seed_genres = catalog.album_genres(seed['album']['id']) if seed['album']['id'] else []
+            seed = _track_view(catalog.track(seed_track_id))
         except CatalogError:
-            warnings.append('seed_genre_unavailable')
-        seed['genres'] = seed_genres
+            warnings.append('seed_unavailable')
+        if seed:
+            try:
+                seed_genres = catalog.album_genres(seed['album']['id']) if seed['album']['id'] else []
+            except CatalogError:
+                warnings.append('seed_genre_unavailable')
+            seed['genres'] = seed_genres
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         def playlists_for(theme):
@@ -130,6 +166,31 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
                 if ref['id'] not in {h['id'] for h in hits}:
                     hits.append(ref)
 
+        def verify_artist(name):
+            """Closest catalogue artist (tolerates misheard spellings), then its most played readable track."""
+            try:
+                match = best_artist(name, catalog.search_artists(name, 5))
+                tracks = catalog.artist_top(match['id'], 5) if match else []
+            except CatalogError:
+                return name, None, None
+            track = next((t for t in tracks if isinstance(t, dict) and 'id' in t and t.get('readable') is not False), None)
+            return name, match, track
+
+        verified, suggested_by_artist = {}, {}
+        for name, match, track in pool.map(verify_artist, artists):
+            verified[name] = {'name': name, 'resolved': match['name'] if match else None,
+                              'track_id': str(track['id']) if track else None}
+            if track is None:
+                warnings.append(f'artist_not_found:{name}')
+                continue
+            suggested_by_artist[str(match['id'])] = {'said': name, 'name': match['name']}
+            if str(track['id']) not in excluded:
+                candidates.setdefault(str(track['id']), {'track': track, 'hits': {}})
+        for entry in candidates.values():
+            artist_id = str((entry['track'].get('artist') or {}).get('id', ''))
+            if artist_id in suggested_by_artist:
+                entry['suggested'] = suggested_by_artist[artist_id]
+
         track_scores = profile.get('track_scores', {})
         artist_scores = profile.get('artist_scores', {})
 
@@ -140,9 +201,9 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
             artist_id = str((entry['track'].get('artist') or {}).get('id', ''))
             score += float(track_scores.get(str(entry['track']['id']), 0))
             score += 0.5 * float(artist_scores.get(artist_id, 0))
-            return score
+            return score + (0.6 if entry.get('suggested') else 0)
 
-        ranked = sorted(candidates.values(), key=base_score, reverse=True)[:limit * 3]
+        ranked = sorted(candidates.values(), key=base_score, reverse=True)[:limit * 2]
 
         def with_genres(entry):
             view = _track_view(entry['track'])
@@ -161,8 +222,9 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
             continue
         score = base_score(entry) + (0.3 if discover and discovery else 0)
         view.update(discovery=discovery, score=round(score, 3), reason={
-            'text': _reason_text(view, entry['hits'], discovery, seed_genres),
-            'themes': [{'theme': t, 'playlists': ps} for t, ps in entry['hits'].items()]})
+            'text': _reason_text(view, entry['hits'], discovery, seed_genres, entry.get('suggested')),
+            'themes': [{'theme': t, 'playlists': ps} for t, ps in entry['hits'].items()],
+            'suggested_artist': (entry.get('suggested') or {}).get('name')})
         results.append(view)
     results.sort(key=lambda v: v['score'], reverse=True)
 
@@ -175,4 +237,5 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         picked.append(view)
         if len(picked) >= limit:
             break
-    return {'themes': list(weights), 'seed': seed, 'tracks': picked, 'warnings': warnings}
+    return {'themes': list(weights), 'seed': seed, 'tracks': picked, 'warnings': warnings,
+            'artists': list(verified.values())}

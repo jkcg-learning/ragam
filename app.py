@@ -32,6 +32,7 @@ MAX_RESPONSE = 1024 * 1024
 MAX_SESSIONS = 1000
 MAX_VOICE_BODY = 3 * 1024 * 1024
 MAX_CHAT_TURNS = 20
+VOICE_MOODS = {'calme': 'calm', 'neutre': 'neutral', 'énergique': 'energetic'}
 CHAT_SYSTEM = (
     'You are a music companion listening with the user. The conversation lasts for the whole '
     'signed-in session and may cover several tracks. Each user message names the track playing. '
@@ -112,7 +113,10 @@ def llm_transport(url, payload, headers):
 
 
 def chat_request(body):
-    if not isinstance(body, dict) or set(body) - {'text', 'track'}:
+    if not isinstance(body, dict) or set(body) - {'text', 'track', 'voice_mood'}:
+        return None
+    voice_mood = body.get('voice_mood')
+    if voice_mood is not None and voice_mood not in VOICE_MOODS:
         return None
     text, track = body.get('text'), body.get('track')
     if not isinstance(text, str) or not text.strip() or len(text) > 1000:
@@ -126,12 +130,33 @@ def chat_request(body):
         return None
     if not isinstance(artist, str) or len(artist) > 200:
         return None
-    return text.strip(), {'id': track_id, 'title': title.strip(), 'artist': artist.strip()}
+    return text.strip(), {'id': track_id, 'title': title.strip(), 'artist': artist.strip()}, voice_mood
 
 
-def track_line(track, text):
+def track_line(track, text, voice_mood=None):
     artist = f", artist {track['artist']}" if track['artist'] else ''
-    return f"Playing id {track['id']}: {track['title']}{artist}.\n{text}"
+    line = f"Playing id {track['id']}: {track['title']}{artist}."
+    if voice_mood:
+        # voice_mood is only sent for spoken messages, so it also marks speech-to-text input.
+        # A weak acoustic hint (loudness, pitch, pace), never an emotion; the listener's words win.
+        line += (f"\nVoice: {VOICE_MOODS[voice_mood]} (acoustic measure, not an emotion; "
+                 "if it contradicts the listener's words, the words win)."
+                 "\nThe message below was transcribed from speech: artist and title names may be "
+                 "misheard phonetically (e.g. 'Crew Angbin' for Khruangbin). Infer the intended name "
+                 "from context and spell it correctly in search.artists.")
+    return f"{line}\n{text}"
+
+
+def remember_chat(profile, track_id, sentiment, search):
+    """Feed /recommendations: like/dislike scores the current track, search terms become the default query."""
+    scores = profile.setdefault('track_scores', {})
+    if sentiment in ('like', 'dislike'):
+        scores[track_id] = scores.get(track_id, 0) + (1.0 if sentiment == 'like' else -1.0)
+    exclude = profile.setdefault('exclude', [])
+    if track_id not in exclude:
+        exclude.append(track_id)
+    profile['themes'] = list(search['themes'])
+    profile['artists'] = list(search['artists'])
 
 
 def name_list(values, limit, item_limit):
@@ -243,6 +268,8 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     if not re.fullmatch(r'\S{1,100}', llm_model):
         llm_model = ''
     llm_ready = bool(llm_url and llm_key and llm_model)
+    # Local testing only: /chat without a Deezer login. Off unless DEV_NO_AUTH=1 is set.
+    dev_no_auth = settings.get('DEV_NO_AUTH', '').strip() == '1'
     app = Flask(__name__, static_folder=None)
     app.config['MAX_CONTENT_LENGTH'] = 65536
     sessions = {}
@@ -405,6 +432,10 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     def voice_lab_js():
         return send_file(root / 'public/voice-lab.js', mimetype='text/javascript')
 
+    @app.get('/wav.js')
+    def wav_js():
+        return send_file(root / 'public/wav.js', mimetype='text/javascript')
+
     @app.get('/sdk-player.js')
     def player_sdk():
         if not sdk.is_file():
@@ -534,13 +565,35 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
         except voice.VoiceError as exc:
             return error(str(exc), 502)
 
+    @app.get('/catalog/search')
+    def catalog_search():
+        """Track search on the public Simple API, no Deezer login needed."""
+        query = ' '.join(request.args.get('q', '').split())[:120]
+        if not query:
+            return error('invalid_query', 400)
+        try:
+            tracks = catalog.search_tracks(query, 8)
+        except CatalogError:
+            return error('catalog_failed', 502)
+        return jsonify(tracks=[{'id': str(t['id']), 'title': t.get('title', ''),
+                                'artist': (t.get('artist') or {}).get('name', ''), 'preview': t.get('preview') or None}
+                               for t in tracks if isinstance(t, dict) and 'id' in t])
+
     @app.get('/recommendations')
     def recommendations():
-        """?themes=a,b (or ?q=free text) [&seed=<track id>&mood=calme|neutre|énergique&discover=1&limit=10]"""
+        """?themes=a,b (or ?q=free text, else the last /chat search) [&artists=a,b&seed=<track id>
+        &mood=calme|neutre|énergique&discover=1&limit=10]"""
         args = request.args
+        profile = {}
+        if g.session:
+            with g.session.lock:  # Deep copy: /chat may update the profile meanwhile.
+                profile = json.loads(json.dumps(g.session.profile))
         themes = [t for raw in args.getlist('themes') for t in raw.split(',')]
         if not themes and args.get('q'):
             themes = themes_from_text(args['q'])
+        if not themes:
+            themes = profile.get('themes', [])
+        artists = [a for raw in args.getlist('artists') for a in raw.split(',')] or profile.get('artists', [])
         seed = args.get('seed') or None
         if seed is not None and not seed.isdigit():
             return error('invalid_seed', 400)
@@ -548,10 +601,10 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
             limit = min(20, max(1, int(args.get('limit', 10))))
         except ValueError:
             return error('invalid_limit', 400)
-        profile = dict(g.session.profile) if g.session else {}
         try:
             return jsonify(recommend(catalog, themes, seed_track_id=seed, mood=args.get('mood') or profile.get('mood'),
-                                     discover=args.get('discover') == '1', profile=profile, limit=limit))
+                                     discover=args.get('discover') == '1', profile=profile, limit=limit,
+                                     artists=artists))
         except ValueError:
             return error('no_themes', 400)
         except CatalogError:
@@ -561,7 +614,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     def chat():
         session = g.session
         with session.lock:
-            failure = ensure_token(session)
+            failure = None if dev_no_auth else ensure_token(session)
             if failure is not None:
                 return failure
             if not llm_ready:
@@ -569,8 +622,8 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
             parsed = chat_request(request.get_json(silent=True))
             if parsed is None:
                 return error('invalid_request', 400)
-            text, track = parsed
-            content = track_line(track, text)
+            text, track, voice_mood = parsed
+            content = track_line(track, text, voice_mood)
             history = list(session.chat)
             generation = session.generation
         messages = [{'role': 'system', 'content': CHAT_SYSTEM}]
@@ -596,6 +649,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
             session.chat.append({'role': 'assistant', 'text': reply, 'content': reply})
             while len(session.chat) > MAX_CHAT_TURNS:
                 del session.chat[:2]
+            remember_chat(session.profile, track['id'], preferences['sentiment'], search)
             turns = [{'role': item['role'], 'text': item['text']} for item in session.chat]
         return jsonify(reply=reply, preferences=preferences, resonance=resonance, search=search, turns=turns)
 

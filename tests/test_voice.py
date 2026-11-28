@@ -56,6 +56,16 @@ class FakeCatalog:
     def album_genres(self, album_id):
         return self.genres[int(album_id)]
 
+    def search_artists(self, q, limit=5):
+        self.calls.append(('artists', q))
+        brel = [{'id': 776, 'name': 'Baptiste Trotignon', 'nb_fan': 900}, {'id': 777, 'name': 'Jacques Brel', 'nb_fan': 800521}]
+        return brel if q in ('Jacques Brel', 'Jack Brel') else []
+
+    def artist_top(self, artist_id, limit=5):
+        assert str(artist_id) == '777'
+        return [{'id': 77, 'title': 'Ne me quitte pas', 'readable': True,
+                 'artist': {'id': 777, 'name': 'Jacques Brel'}, 'album': {'id': 1000}}]
+
     def track(self, tid):
         if str(tid) == '500':
             return {'id': 500, 'title': 'Time', 'artist': {'id': 860, 'name': 'Pink Floyd'}, 'album': {'id': 1001}}
@@ -132,11 +142,24 @@ class CatalogTests(unittest.TestCase):
         def fetch(url):
             urls.append(url)
             return b'{"error": {"code": 4}}' if 'quota' in url else b'{"data": [{"id": 1}]}'
-        catalog = Catalog(fetch=fetch, now=lambda: 0)
+        slept = []
+        catalog = Catalog(fetch=fetch, now=lambda: 0, clock=lambda: 0, sleep=slept.append)
         catalog.search_playlists('temps qui passe', 3); catalog.search_playlists('temps qui passe', 3)
         self.assertEqual(urls, ['https://api.deezer.com/search/playlist?q=temps%20qui%20passe&limit=3'])
         with self.assertRaises(CatalogError):
             catalog.search_tracks('quota')
+        self.assertEqual(slept, [5.0])  # one wait, then one retry
+        self.assertEqual(urls.count('https://api.deezer.com/search/track?q=quota&limit=10'), 2)
+
+    def test_throttle_keeps_under_the_deezer_quota(self):
+        clock, slept = [0.0], []
+        def sleep(seconds):
+            slept.append(seconds); clock[0] += seconds
+        catalog = Catalog(fetch=lambda url: b'{"data": []}', now=lambda: 0, clock=lambda: clock[0], sleep=sleep)
+        for i in range(Catalog.RATE_LIMIT + 5):
+            catalog.track(i)
+        self.assertEqual(len(slept), 1)
+        self.assertAlmostEqual(slept[0], Catalog.RATE_WINDOW)
         with self.assertRaises(CatalogError):
             catalog.track('1/../../x')
 
@@ -187,6 +210,115 @@ class VoiceRouteTests(unittest.TestCase):
         response = self.post('/speak', json={'text': 'Bonjour'})
         self.assertEqual((response.status_code, response.mimetype, self.spoken), (200, 'audio/wav', ['Bonjour']))
         self.assertEqual(self.post('/speak', json={'text': 'x' * 1001}).status_code, 400)
+
+
+class ArtistSuggestionTests(unittest.TestCase):
+    def test_llm_artists_are_used_only_when_the_catalogue_confirms_them(self):
+        catalog = FakeCatalog()
+        result = recommend(catalog, ['temps qui passe'], artists=['Jack Brel', 'Invented Band'], seed_track_id='500')
+        self.assertEqual(result['artists'], [{'name': 'Jack Brel', 'resolved': 'Jacques Brel', 'track_id': '77'},
+                                             {'name': 'Invented Band', 'resolved': None, 'track_id': None}])
+        self.assertIn('artist_not_found:Invented Band', result['warnings'])
+        brel = next(t for t in result['tracks'] if t['id'] == '77')
+        self.assertEqual(brel['reason']['suggested_artist'], 'Jacques Brel')
+        self.assertIn('artiste évoqué dans la conversation (« Jack Brel », retrouvé comme Jacques Brel', brel['reason']['text'])
+        only_artists = recommend(catalog, [], artists=['Jacques Brel'])
+        self.assertEqual([t['id'] for t in only_artists['tracks']], ['77'])
+
+    def test_misheard_names_resolve_by_spelling_then_popularity(self):
+        from recommend import best_artist
+        # Real /search/artist results for names a speech recogniser produced.
+        stromae = [{'id': 1, 'name': 'Stromay', 'nb_fan': 3}, {'id': 2, 'name': 'Stromae', 'nb_fan': 3510737}, {'id': 3, 'name': 'Stroma', 'nb_fan': 217}]
+        billie = [{'id': 4, 'name': 'Billie Eilish', 'nb_fan': 9324599}, {'id': 5, 'name': 'Billy Eilish', 'nb_fan': 2}]
+        grent = [{'id': 6, 'name': 'Grentperez', 'nb_fan': 7158}, {'id': 7, 'name': 'Franky Perez', 'nb_fan': 1228}]
+        self.assertEqual(best_artist('Stromay', stromae)['name'], 'Stromae')
+        self.assertEqual(best_artist('Billy Eilish', billie)['name'], 'Billie Eilish')
+        self.assertEqual(best_artist('Gran Perez', grent)['name'], 'Grentperez')
+        self.assertEqual(best_artist('Léonard Cohen', [{'id': 8, 'name': 'Leonard Cohen', 'nb_fan': 743538}])['id'], 8)
+        self.assertIsNone(best_artist('Ange elle', [{'id': 9, 'name': 'Medz', 'nb_fan': 548}]))
+
+    def test_unknown_seed_is_a_warning_not_a_failure(self):
+        result = recommend(FakeCatalog(), ['temps qui passe'], seed_track_id='404')
+        self.assertIsNone(result['seed'])
+        self.assertIn('seed_unavailable', result['warnings'])
+        self.assertTrue(result['tracks'])
+
+
+class ChatIntegrationTests(unittest.TestCase):
+    """/chat feeds /recommendations through session.profile, and carries the voice mood hint."""
+    def setUp(self):
+        self.seen = []
+        def transport(url, payload, headers):
+            return 200, json.dumps({'access_token': 'a', 'refresh_token': 'r', 'expires_in': 3600}).encode()
+        def llm(url, payload, headers):
+            self.seen.append(payload)
+            body = {'reply': 'Le temps file.', 'preferences': {'sentiment': self.sentiment, 'mood': None, 'artists': [], 'notes': ''},
+                    'resonance': {'theme': 'temps', 'aspect': 'lyrical', 'scope': 'lasting', 'listener_words': 'les années passent'},
+                    'search': {'themes': ['temps qui passe', 'mortalité'], 'artists': ['Jacques Brel']}}
+            return 200, json.dumps({'choices': [{'message': {'content': json.dumps(body)}}]}).encode()
+        self.sentiment = 'like'
+        self.catalog = FakeCatalog()
+        app = create_app({'DEEZER_CLIENT_ID': 'c', 'LLM_BASE_URL': 'https://llm.example/v1', 'LLM_API_KEY': 'k', 'LLM_MODEL': 'm'},
+                         transport=transport, llm_transport=llm, catalog=self.catalog,
+                         transcribe=lambda s, lang: ('', []), speak=lambda t: b'')
+        self.client = app.test_client()
+        csrf = self.client.get('/api/session', base_url=ORIGIN).get_json()['csrf']
+        location = self.client.post('/login', base_url=ORIGIN, headers={'Origin': ORIGIN, 'X-CSRF-Token': csrf}).location
+        state = location.split('state=')[1].split('&')[0]
+        self.client.get(f'/callback?state={state}&code=x', base_url=ORIGIN)
+        self.csrf = self.client.get('/api/session', base_url=ORIGIN).get_json()['csrf']
+
+    def chat(self, body):
+        return self.client.post('/chat', base_url=ORIGIN, json=body, headers={'Origin': ORIGIN, 'X-CSRF-Token': self.csrf})
+
+    def test_voice_mood_hint_and_profile_feed_recommendations(self):
+        track = {'id': '10', 'title': 'Time', 'artist': 'Pink Floyd'}
+        self.assertEqual(self.chat({'text': 'ça me trouble', 'track': track, 'voice_mood': 'calme'}).status_code, 200)
+        content = self.seen[-1]['messages'][-1]['content']
+        self.assertIn('Voice: calm (acoustic measure, not an emotion', content)
+        self.assertIn('transcribed from speech', content)
+        self.assertEqual(self.chat({'text': 'x', 'track': track, 'voice_mood': 'triste'}).status_code, 400)
+        self.sentiment = 'dislike'
+        self.chat({'text': 'non', 'track': {'id': '13', 'title': 'Other'}})
+        self.assertNotIn('Voice:', self.seen[-1]['messages'][-1]['content'])
+
+        data = self.client.get('/recommendations', base_url=ORIGIN).get_json()  # no params: last /chat search
+        self.assertEqual(data['themes'], ['temps qui passe', 'mortalité'])
+        self.assertIn(('artists', 'Jacques Brel'), self.catalog.calls)
+        ids = [t['id'] for t in data['tracks']]
+        self.assertNotIn('10', ids)  # discussed tracks are excluded
+        self.assertNotIn('13', ids)
+        self.assertIn('77', ids)
+
+    def test_dev_no_auth_allows_chat_without_login_only_when_set(self):
+        track = {'id': '10', 'title': 'Time'}
+        def app_with(flag):
+            config = {'DEEZER_CLIENT_ID': 'c', 'LLM_BASE_URL': 'https://llm.example/v1', 'LLM_API_KEY': 'k', 'LLM_MODEL': 'm'}
+            if flag:
+                config['DEV_NO_AUTH'] = '1'
+            client = create_app(config, llm_transport=lambda *a: self.llm_reply(), catalog=FakeCatalog()).test_client()
+            csrf = client.get('/api/session', base_url=ORIGIN).get_json()['csrf']
+            return client.post('/chat', base_url=ORIGIN, json={'text': 'oui', 'track': track},
+                               headers={'Origin': ORIGIN, 'X-CSRF-Token': csrf}).status_code
+        self.assertEqual(app_with(False), 401)
+        self.assertEqual(app_with(True), 200)
+
+    def llm_reply(self):
+        body = {'reply': 'ok', 'preferences': {'sentiment': 'like', 'mood': None, 'artists': [], 'notes': ''},
+                'resonance': {'theme': 't', 'aspect': 'musical', 'scope': 'session', 'listener_words': ''},
+                'search': {'themes': ['temps qui passe'], 'artists': []}}
+        return 200, json.dumps({'choices': [{'message': {'content': json.dumps(body)}}]}).encode()
+
+    def test_catalog_search_needs_no_login(self):
+        self.catalog.search_tracks = lambda q, limit=10: [{'id': 5, 'title': 'Time', 'artist': {'name': 'Pink Floyd'}}]
+        data = self.client.get('/catalog/search?q=time', base_url=ORIGIN).get_json()
+        self.assertEqual(data['tracks'], [{'id': '5', 'title': 'Time', 'artist': 'Pink Floyd', 'preview': None}])
+        self.assertEqual(self.client.get('/catalog/search?q=', base_url=ORIGIN).status_code, 400)
+
+    def test_shared_recorder_is_served(self):
+        response = self.client.get('/wav.js', base_url=ORIGIN)
+        self.assertEqual((response.status_code, response.mimetype), (200, 'text/javascript'))
+        response.close()
 
 
 if __name__ == '__main__':
