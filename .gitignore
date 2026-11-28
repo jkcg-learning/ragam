@@ -9,3 +9,9 @@ node_modules/
 .DS_Store
 *.log
 dist/
+
+# Local schema dumps (keep Deezer API data out of the public repo)
+schema*.json
+
+# Listener profiles from /feedback (personal data)
+data/
