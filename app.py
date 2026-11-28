@@ -488,6 +488,14 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     def ragam_js():
         return send_file(root / 'public/ragam/ragam.js', mimetype='text/javascript')
 
+    @app.get('/ragam/ragam-live.js')
+    def ragam_live_js():
+        return send_file(root / 'public/ragam/ragam-live.js', mimetype='text/javascript')
+
+    @app.get('/ragam/deezer-heart.svg')
+    def ragam_heart():
+        return send_file(root / 'public/ragam/deezer-heart.svg', mimetype='image/svg+xml')
+
     @app.get('/ragam/ragam.css')
     def ragam_css():
         return send_file(root / 'public/ragam/ragam.css', mimetype='text/css')

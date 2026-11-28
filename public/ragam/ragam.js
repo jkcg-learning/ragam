@@ -19,7 +19,7 @@
   /* ==== FAKE DATA — replace with live API data. Shapes match the API. ==== */
   /* ====================================================================== */
   const FAKE = {
-    demo: true,          // scripted session; set false when wired to real code
+    demo: new URLSearchParams(location.search).has('demo'),  // /ragam/?demo runs the scripted session; otherwise ragam-live.js drives the page
     signedIn: false,     // false shows the "not signed in" banner
 
     // cover: Deezer CDN URL at runtime; null draws a generated placeholder
@@ -211,7 +211,8 @@
       if (!still) this.t += dt;
       const state = body.dataset.state || 'idle';
 
-      if (!this.readAnalyser() && performance.now() - this.lastExternal > 300 && FAKE.demo) this.synth(state);
+      // Synthetic motion in the demo, and while speaking when the voice can't be analysed.
+      if (!this.readAnalyser() && performance.now() - this.lastExternal > 300 && (FAKE.demo || state === 'speaking')) this.synth(state);
       if (state !== 'listening' && state !== 'speaking' && performance.now() - this.lastExternal > 300) { this.target = 0; this.targetBands.fill(0); }
 
       this.level += (this.target - this.level) * 0.25;
@@ -839,8 +840,7 @@
 
   /* ---------- boot ---------- */
   audio.init(); orb.init(); initSearch(); wire();
-  renderSuggestions(FAKE.suggestions);
-  setBanner(!FAKE.signedIn);
+  if (FAKE.demo) { renderSuggestions(FAKE.suggestions); setBanner(!FAKE.signedIn); }
   setMode('empty'); setState('idle');
   if (FAKE.demo) demo();
 })();

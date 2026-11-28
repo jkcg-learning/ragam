@@ -349,3 +349,141 @@ body.mode-results .results { display: flex; }
   .recap-card { width: 100%; height: auto; min-height: 620px; }
   .toasts { left: 16px; right: 16px; bottom: 16px; }
 }
+
+/* ---------- Fit any window: scroll when content is taller, compact on short screens ---------- */
+@media (min-width: 821px) {
+  .empty, .stage { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; }
+  .recap { overflow-y: auto; }
+  .search-slot { margin-bottom: 28px; }
+}
+@media (min-width: 821px) and (max-height: 880px) {
+  .empty { padding: 28px 96px 32px; }
+  .empty::after { width: 260px; height: 260px; top: 12vh; }
+  .empty-title { margin-top: 10px; font-size: clamp(44px, 8.6vh, 84px); }
+  .empty-sub { margin-top: 14px; font-size: 20px; }
+  .search-slot { margin-top: 22px; min-height: 64px; }
+  body.mode-empty .search-field { height: 64px; }
+  body.mode-empty .search-field input { font-size: 19px; }
+  .sugg-label { font-size: 16px; }
+  .sugg, .sugg .c { width: 124px; } .sugg .c { height: 124px; border-radius: 16px; }
+  .stage { padding: 16px 40px 24px 56px; }
+  .np-cover { width: min(460px, calc(100vh - 360px), 34vw); }
+  .hero .eyebrow { margin-top: 18px; }
+  .np-title { font-size: clamp(40px, 6.4vh, 68px); }
+  .np-artist { font-size: 20px; }
+  .orb-wrap { width: min(400px, 44vh); }
+  .companion { gap: 16px; }
+}
+@media (min-width: 821px) and (max-height: 720px) {
+  .empty-title { font-size: clamp(38px, 8vh, 64px); }
+  .empty-sub { font-size: 17px; }
+  .sugg, .sugg .c { width: 104px; } .sugg .c { height: 104px; }
+  .np-cover { width: min(360px, calc(100vh - 320px), 30vw); }
+  .orb-wrap { width: min(320px, 40vh); }
+}
+
+/* ---------- Start screen aura: a soft purple glow that breathes, behind everything ---------- */
+.empty::after { display: none; }
+@media (min-width: 821px) {
+  body.mode-empty .bg-shade::before, body.mode-empty .bg-shade::after {
+    content: ""; position: absolute; top: 50%; right: 12vw; border-radius: 50%; pointer-events: none;
+  }
+  /* wide halo */
+  body.mode-empty .bg-shade::before {
+    width: 70vmin; height: 70vmin; margin: -35vmin -35vmin 0 0; transform-origin: center;
+    background: radial-gradient(circle, rgba(162,56,255,.55) 0%, rgba(162,56,255,.22) 38%, rgba(162,56,255,0) 70%);
+    filter: blur(30px); animation: auraHalo 6s ease-in-out infinite;
+  }
+  /* glowing core, no hard edge */
+  body.mode-empty .bg-shade::after {
+    width: 30vmin; height: 30vmin; margin: -15vmin -15vmin 0 0;
+    background: radial-gradient(circle at 42% 38%, rgba(246,232,255,.95) 0%, rgba(201,139,255,.85) 22%,
+                rgba(162,56,255,.7) 45%, rgba(110,30,210,.35) 66%, rgba(90,20,180,0) 78%);
+    filter: blur(8px); animation: auraCore 6s ease-in-out infinite;
+  }
+}
+@keyframes auraHalo { 0%, 100% { opacity: .35; transform: scale(.88); } 50% { opacity: .95; transform: scale(1.12); } }
+@keyframes auraCore { 0%, 100% { opacity: .7; transform: scale(.94); } 50% { opacity: 1; transform: scale(1.04); } }
+
+/* ---------- Start screen: Ragam's bar mark, big, glowing and pulsing inside the aura ---------- */
+.aura-mark { display: none; }
+@media (min-width: 821px) {
+  body.mode-empty .aura-mark {
+    position: fixed; z-index: 1; top: 50%; right: 12vw; transform: translate(50%, -50%);
+    display: flex; align-items: center; gap: 1.5vmin; height: 26vmin; pointer-events: none;
+    animation: markGlow 6s ease-in-out infinite;
+  }
+  .aura-mark i {
+    width: 2.4vmin; height: var(--h); border-radius: 99px; transform-origin: center;
+    background: linear-gradient(180deg, #fbf3ff 0%, #d9b3ff 35%, #a238ff 100%);
+    box-shadow: 0 0 18px rgba(201,139,255,.9), 0 0 50px rgba(162,56,255,.55);
+    animation: eqBar 1.8s ease-in-out infinite; animation-delay: var(--d);
+  }
+  .aura-mark i:nth-child(1) { --h: 30%; --d: -.2s; }
+  .aura-mark i:nth-child(2) { --h: 58%; --d: -.9s; }
+  .aura-mark i:nth-child(3) { --h: 82%; --d: -.4s; }
+  .aura-mark i:nth-child(4) { --h: 100%; --d: -1.3s; }
+  .aura-mark i:nth-child(5) { --h: 70%; --d: -.1s; }
+  .aura-mark i:nth-child(6) { --h: 92%; --d: -1.0s; }
+  .aura-mark i:nth-child(7) { --h: 54%; --d: -.6s; }
+  .aura-mark i:nth-child(8) { --h: 74%; --d: -1.5s; }
+  .aura-mark i:nth-child(9) { --h: 36%; --d: -.3s; }
+  /* the core glow sits behind the bars, softer */
+  body.mode-empty .bg-shade::after { opacity: .55; }
+}
+@keyframes eqBar { 0%, 100% { transform: scaleY(.5); } 50% { transform: scaleY(1); } }
+@keyframes markGlow { 0%, 100% { filter: drop-shadow(0 0 10px rgba(162,56,255,.35)) brightness(.85); }
+  50% { filter: drop-shadow(0 0 34px rgba(201,139,255,.85)) brightness(1.15); } }
+
+/* ---------- Start screen: the Deezer heart (11 bars), glowing and pulsing (used with Deezer's OK) ---------- */
+@media (min-width: 821px) {
+  body.mode-empty .aura-mark.heart { align-items: flex-start; gap: 1.1vmin; height: 30vmin; }
+  .aura-mark.heart i { width: 2.1vmin; height: var(--h); margin-top: var(--t); animation-name: heartBar; animation-duration: 2.2s; }
+  /* --t: where the bar starts (top lobes), --h: its length (bottoms meet in the point) */
+  .aura-mark.heart i:nth-child(1)  { --t: 36%; --h: 22%; --d: -.1s; }
+  .aura-mark.heart i:nth-child(2)  { --t: 18%; --h: 50%; --d: -.5s; }
+  .aura-mark.heart i:nth-child(3)  { --t: 8%;  --h: 70%; --d: -.9s; }
+  .aura-mark.heart i:nth-child(4)  { --t: 4%;  --h: 82%; --d: -1.3s; }
+  .aura-mark.heart i:nth-child(5)  { --t: 9%;  --h: 84%; --d: -1.7s; }
+  .aura-mark.heart i:nth-child(6)  { --t: 22%; --h: 78%; --d: -2.0s; }
+  .aura-mark.heart i:nth-child(7)  { --t: 9%;  --h: 84%; --d: -1.6s; }
+  .aura-mark.heart i:nth-child(8)  { --t: 4%;  --h: 82%; --d: -1.2s; }
+  .aura-mark.heart i:nth-child(9)  { --t: 8%;  --h: 70%; --d: -.8s; }
+  .aura-mark.heart i:nth-child(10) { --t: 18%; --h: 50%; --d: -.4s; }
+  .aura-mark.heart i:nth-child(11) { --t: 36%; --h: 22%; --d: 0s; }
+}
+/* a gentle pulse so the heart keeps its shape */
+@keyframes heartBar { 0%, 100% { transform: scaleY(.84); } 50% { transform: scaleY(1); } }
+
+/* ---------- Start screen: the animated Deezer heart (deezer-heart.svg, used with Deezer's OK) ---------- */
+.aura-heart { display: none; }
+@media (min-width: 821px) {
+  body.mode-empty .aura-heart {
+    display: block; position: fixed; z-index: 1; top: 50%; right: 18vw; transform: translate(50%, -50%);
+    width: 78vmin; height: 78vmin; pointer-events: none;
+  }
+  body.mode-empty .bg-shade::after { opacity: .45; }  /* softer core so the heart leads */
+}
+
+@media (min-width: 821px) { body.mode-empty .bg-shade::before, body.mode-empty .bg-shade::after { right: 18vw; } }
+
+/* ---------- Fix: the spoken reply never overlaps the mic ---------- */
+.companion > * { flex-shrink: 0; }                 /* nothing gets squashed under its own text */
+.caption { min-height: auto; }
+@media (min-width: 821px) {
+  .companion { justify-content: safe center; overflow-y: auto; padding: 8px 0; scrollbar-width: none; }
+  /* while thinking or answering, the words matter more than the orb */
+  body[data-state="thinking"] .orb-wrap, body[data-state="speaking"] .orb-wrap { width: min(280px, 30vh); transition: width .5s var(--ease); }
+  body[data-state="speaking"] .caption { font-size: clamp(22px, 2.1vw, 32px); line-height: 1.3; }
+  body[data-state="speaking"] .user-words { font-size: 16px; }
+  body[data-state="speaking"] .companion { gap: 16px; }
+}
+
+/* ---------- Fix: pick cards show their full text ---------- */
+.picks { grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }  /* one column when two would be too narrow */
+.pick-title-row { flex-wrap: wrap; row-gap: 4px; }
+.pick-title { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15; overflow-wrap: anywhere; }
+.pick-meta { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.3; }
+.reason .chip { height: auto; min-height: 30px; padding: 5px 12px; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.3; text-align: left; }
+.pick-actions { flex-wrap: wrap; row-gap: 8px; }
+.why-btn { white-space: nowrap; }
