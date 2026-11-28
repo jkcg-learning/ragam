@@ -383,8 +383,12 @@ class SampleTests(unittest.TestCase):
                           llm_transport=llm, now=lambda: self.now, root=self.root).test_client()
 
     def model_body(self, reply='On garde celui-ci.', sentiment='like'):
-        payload = {'reply': reply, 'preferences': {'sentiment': sentiment, 'mood': 'calm',
-                                                    'artists': ['Daft Punk'], 'notes': 'veut du calme'}}
+        payload = {
+            'reply': reply,
+            'preferences': {'sentiment': sentiment, 'mood': 'calm', 'artists': ['Daft Punk'], 'notes': 'veut du calme'},
+            'resonance': {'theme': 'late-night drive', 'aspect': 'musical', 'scope': 'session', 'listener_words': "j'aime"},
+            'search': {'themes': ['late-night drive', 'soft pulse'], 'artists': ['Daft Punk']},
+        }
         return 200, json.dumps({'choices': [{'message': {'content': json.dumps(payload)}}]}).encode()
 
     def test_chat_requires_login_and_a_configured_model(self):
@@ -412,11 +416,16 @@ class SampleTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200)
         body = first.get_json()
         self.assertEqual(body['preferences']['sentiment'], 'like')
+        self.assertEqual(body['search']['themes'], ['late-night drive', 'soft pulse'])
+        self.assertEqual(body['resonance']['aspect'], 'musical')
+        self.assertEqual(body['resonance']['scope'], 'session')
+        self.assertTrue(body['resonance']['id'])
         self.assertEqual(body['turns'][0], {'role': 'user', 'text': "j'aime"})
         self.assertNotIn('secret-key', json.dumps(body))
         self.assertEqual(seen[0][0], 'https://llm.example/v1/chat/completions')
         self.assertEqual(seen[0][2]['Authorization'], 'Bearer secret-key')
         self.assertIn('One More Time', seen[0][1]['messages'][-1]['content'])
+        self.assertIn('Never quote lyrics', seen[0][1]['messages'][0]['content'])
         self.assertEqual(self.post('/chat', {'text': 'trop calme', 'track': {'id': '2', 'title': 'Around'}}).status_code, 401)
         failed = self.post('/chat', {'text': 'trop calme', 'track': {'id': '2', 'title': 'Around'}}, client=client)
         self.assertEqual(failed.status_code, 502)
@@ -429,10 +438,36 @@ class SampleTests(unittest.TestCase):
         self.assertEqual(len(third.get_json()['turns']), 4)
         for bad in ({'text': ''}, {'text': 'oui', 'track': {'id': '../x', 'title': 'No'}}, {'text': 'oui', 'url': 'https://evil.test', 'track': track}):
             self.assertEqual(self.post('/chat', bad, client=client).status_code, 400)
+        named = self.post('/chat', {'text': 'encore lui', 'track': {**track, 'artist': 'Daft Punk'}}, client=client)
+        self.assertEqual(named.status_code, 200)
+        self.assertIn('artist Daft Punk', seen[-1][1]['messages'][-1]['content'])
         self.post('/logout', client=client)
         self.login(client)
         self.post('/chat', {'text': 'nouveau', 'track': track}, client=client)
         self.assertEqual([item['role'] for item in seen[-1][1]['messages']], ['system', 'user'])
+
+    def test_chat_releases_the_session_lock_while_the_model_runs(self):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def llm(url, payload, headers):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return self.model_body()
+
+        self.media_calls = []
+        client = self.llm_app(llm)
+        self.login(client)
+        other = client.application.test_client()
+        other.set_cookie('unaite_sample', client.get_cookie('unaite_sample').value)
+        url = 'https://cdnt-stream.dzcdn.net/media/1/1/a/audio.mp3?hdnea=test'
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            chat = pool.submit(self.post, '/chat', {'text': 'oui', 'track': {'id': '1', 'title': 'One More Time'}}, client=client)
+            self.assertTrue(entered.wait(5))
+            media = pool.submit(self.post, '/api/media', {'url': url, 'range': 'bytes=0-2'}, client=other)
+            self.assertEqual(media.result(timeout=2).status_code, 206)
+            release.set()
+            self.assertEqual(chat.result().status_code, 200)
 
 
 if __name__ == '__main__':

@@ -118,11 +118,12 @@ $('search-form').addEventListener('submit', async event => {
   event.preventDefault(); $('message').textContent = ''; $('search').disabled = true;
   try {
     const term = $('query').value.trim(); if (!term) return;
-    const data = await gql(`query Search { search(query: ${JSON.stringify(term)}) { results { tracks(first: 8) { edges { node { id title duration media { rights { sub { available } } } } } } } } }`);
+    const data = await gql(`query Search { search(query: ${JSON.stringify(term)}) { results { tracks(first: 8) { edges { node { id title duration contributors(first: 1) { edges { node { ... on Artist { name } } } } media { rights { sub { available } } } } } } } } }`);
     $('tracks').replaceChildren(); const tracks = data.search?.results?.tracks?.edges || [];
     for (const {node: track} of tracks) {
       const row = document.createElement('li'), text = document.createElement('span'), button = document.createElement('button');
-      text.textContent = track.title + ' · ' + Math.round(track.duration) + ' s';
+      track.artistName = track.contributors?.edges?.map(edge => edge.node?.name).find(Boolean) || '';
+      text.textContent = track.title + (track.artistName ? ' · ' + track.artistName : '') + ' · ' + Math.round(track.duration) + ' s';
       button.textContent = 'Choisir'; button.disabled = !track.media?.rights?.sub?.available;
       if (button.disabled) button.textContent = 'Indisponible';
       button.onclick = () => selectTrack(track); row.append(text, button); $('tracks').append(row);
@@ -138,7 +139,7 @@ $('logout').onclick = async () => {try {if (player) player.pause(); await post('
 let talking = false;
 function trackPayload() {
   if (!selectedTrack) return null;
-  return {id: String(selectedTrack.id), title: String(selectedTrack.title || 'Titre')};
+  return {id: String(selectedTrack.id), title: String(selectedTrack.title || 'Titre'), artist: String(selectedTrack.artistName || '')};
 }
 function syncChat() {
   const ready = !!(session?.authenticated && selectedTrack) && !talking;
@@ -160,8 +161,9 @@ function renderChat(turns, preferences) {
     log.append(line);
   }
   const artists = Array.isArray(preferences?.artists) ? preferences.artists.join(', ') : '';
+  const themes = Array.isArray(preferences?.searchThemes) ? preferences.searchThemes.join(', ') : '';
   $('chat-prefs').textContent = preferences
-    ? ['Préférences', preferences.sentiment, preferences.mood, artists, preferences.notes].filter(Boolean).join(' · ')
+    ? ['Préférences', preferences.sentiment, preferences.mood, artists, themes, preferences.notes].filter(Boolean).join(' · ')
     : '';
 }
 async function sendChat(text) {
@@ -173,7 +175,7 @@ async function sendChat(text) {
   try {
     const data = await post('/chat', {text: text.trim(), track});
     $('chat-text').value = '';
-    renderChat(data.turns, data.preferences);
+    renderChat(data.turns, data.preferences && {...data.preferences, searchThemes: data.search?.themes});
   } catch (error) {fail(error);} finally {syncChat();}
 }
 $('chat-form').addEventListener('submit', event => {event.preventDefault(); sendChat($('chat-text').value);});
