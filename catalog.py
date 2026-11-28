@@ -5,6 +5,7 @@ a small in-memory cache. Every track ID we show comes from these responses.
 """
 import json
 import threading
+from collections import deque
 import time
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -38,9 +39,34 @@ def http_get(url):
 
 
 class Catalog:
-    def __init__(self, fetch=http_get, now=time.time):
-        self._fetch, self._now = fetch, now
+    # Deezer allows about 50 requests per 5 seconds; stay under it.
+    RATE_LIMIT, RATE_WINDOW, QUOTA_CODE = 40, 5.0, 4
+
+    def __init__(self, fetch=http_get, now=time.time, clock=time.monotonic, sleep=time.sleep):
+        self._fetch, self._now, self._clock, self._sleep = fetch, now, clock, sleep
         self._cache, self._lock = {}, threading.Lock()
+        self._sent, self._rate_lock = deque(), threading.Lock()
+
+    def _throttle(self):
+        while True:
+            with self._rate_lock:
+                now = self._clock()
+                while self._sent and now - self._sent[0] >= self.RATE_WINDOW:
+                    self._sent.popleft()
+                if len(self._sent) < self.RATE_LIMIT:
+                    self._sent.append(now)
+                    return
+                wait = self.RATE_WINDOW - (now - self._sent[0])
+            self._sleep(max(wait, 0.05))
+
+    def _load(self, url):
+        self._throttle()
+        try:
+            return json.loads(self._fetch(url))
+        except CatalogError:
+            raise
+        except Exception:
+            raise CatalogError('invalid_response') from None
 
     def _get(self, path):
         url = API + path
@@ -48,13 +74,11 @@ class Catalog:
             hit = self._cache.get(url)
             if hit and hit[0] > self._now():
                 return hit[1]
-        try:
-            data = json.loads(self._fetch(url))
-        except CatalogError:
-            raise
-        except Exception:
-            raise CatalogError('invalid_response') from None
+        data = self._load(url)
         # The Simple API reports errors (including quota) with HTTP 200.
+        if isinstance(data, dict) and (data.get('error') or {}).get('code') == self.QUOTA_CODE:
+            self._sleep(self.RATE_WINDOW)
+            data = self._load(url)
         if not isinstance(data, dict) or 'error' in data:
             raise CatalogError('upstream_error')
         with self._lock:
@@ -87,6 +111,12 @@ class Catalog:
     def album_genres(self, album_id):
         genres = self.album(album_id).get('genres', {}).get('data', [])
         return [g['name'] for g in genres if isinstance(g, dict) and isinstance(g.get('name'), str)]
+
+    def search_artists(self, query, limit=5):
+        return self._get(f'/search/artist?q={quote(query)}&limit={int(limit)}').get('data', [])
+
+    def artist_top(self, artist_id, limit=5):
+        return self._get(f'/artist/{self._id(artist_id)}/top?limit={int(limit)}').get('data', [])
 
     def related_artists(self, artist_id, limit=10):
         return self._get(f'/artist/{self._id(artist_id)}/related?limit={int(limit)}').get('data', [])
