@@ -73,7 +73,8 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(reply['profile']['artists'], {'liked': [], 'rejected': ['X']})
 
     def test_play_is_classified_as_skip_listen_or_neutral(self):
-        cases = [(10_000, 400_000, 'skip', -0.5), (300_000, 400_000, 'listen', 0.5), (100_000, 400_000, 'play', 0.0)]
+        cases = [(10_000, 400_000, 'skip', -0.5), (300_000, 400_000, 'listen', 0.5), (100_000, 400_000, 'play', 0.0),
+                 (29_900, 30_000, 'listen', 0.5), (8_000, 30_000, 'skip', -0.5)]  # 30 s previews
         for listened, duration, kind, reward in cases:
             reply = self.post('/feedback', {'type': 'play', 'listened_ms': listened, 'duration_ms': duration}).get_json()
             self.assertEqual((reply['type'], reply['reward']), (kind, reward))

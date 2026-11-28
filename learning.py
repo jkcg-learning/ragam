@@ -166,10 +166,11 @@ def reward_for(event):
     kind = event['type']
     if kind == 'play':
         listened, duration = event['listened_ms'], event['duration_ms']
-        if listened < SKIP_MS:
-            return REWARD['skip'], 'skip'
+        # Ratio first: a full 30 s preview is a listen, not a skip.
         if duration > 0 and listened / duration >= LISTEN_RATIO:
             return REWARD['listen'], 'listen'
+        if listened < SKIP_MS:
+            return REWARD['skip'], 'skip'
         return 0.0, 'play'
     return REWARD.get(kind, 0.0), kind
 
