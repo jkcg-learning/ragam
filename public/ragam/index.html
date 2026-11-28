@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ragam on Deezer</title>
+<link rel="stylesheet" href="ragam.css">
+<script src="ragam.js" defer></script>
+</head>
+<body class="mode-empty" data-state="idle">
+
+<div id="bgCover" class="bg-cover" aria-hidden="true"></div>
+<div class="bg-shade" aria-hidden="true"></div>
+
+<header class="top">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 30 30" aria-hidden="true"><rect x="2" y="11" width="5" height="8" rx="2.5"></rect><rect x="9.5" y="5" width="5" height="20" rx="2.5"></rect><rect class="b3" x="17" y="8" width="5" height="14" rx="2.5"></rect><rect class="b4" x="24.5" y="12" width="5" height="6" rx="2.5"></rect></svg>
+    <span>Ragam</span><span class="tag">on Deezer</span>
+  </div>
+
+  <div class="search" id="searchBox">
+    <label class="search-field" for="searchInput">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+      <input id="searchInput" type="search" autocomplete="off" placeholder="Search a track or an artist"
+             role="combobox" aria-expanded="false" aria-controls="searchResults" aria-autocomplete="list">
+    </label>
+    <ul id="searchResults" class="search-results" role="listbox" aria-label="Search results" hidden></ul>
+  </div>
+
+  <div class="top-actions">
+    <button id="recapBtn" class="pill ghost" type="button">End session</button>
+    <button id="profileToggle" class="pill" type="button" aria-controls="profilePanel" aria-expanded="false">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.7z"></path></svg>
+      Your taste <span id="tasteBadge" class="badge" hidden>+1</span>
+    </button>
+  </div>
+</header>
+
+<div id="banner" class="banner" role="status" hidden>
+  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0116 0"></path></svg>
+  <strong>You're not signed in to Deezer.</strong>
+  <span class="banner-text">Sign in so your likes and new taste are saved to your account.</span>
+  <a id="bannerSignIn" class="banner-btn" href="/login">Sign in to Deezer</a>
+</div>
+
+<!-- 1 · EMPTY -->
+<section id="empty" class="empty" aria-label="Start">
+  <div class="eyebrow">A new way to discover, next to Flow</div>
+  <h1 class="empty-title">Tell me what<br>a song does<br>to you.</h1>
+  <p class="empty-sub">Pick a track, let it play, then just talk. Ragam hears <em>why</em> it moves you and finds songs that do the same.</p>
+  <div id="searchSlot" class="search-slot"></div>
+  <div class="sugg-label">Or start with one of these</div>
+  <div id="suggestions" class="suggestions"></div>
+</section>
+
+<main id="stage" class="stage">
+  <!-- 2 · NOW LISTENING (hero) -->
+  <section class="hero" aria-label="Now playing">
+    <div id="npCover" class="np-cover" role="img" aria-label="Album cover"></div>
+    <div id="npEyebrow" class="eyebrow">Now listening · 30 s preview</div>
+    <h1 id="npTitle" class="np-title">—</h1>
+    <div id="npArtist" class="np-artist">—</div>
+    <div class="np-transport">
+      <button id="npPlay" class="np-play" type="button" aria-label="Pause preview">
+        <svg class="ic i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"></path></svg>
+        <svg class="ic i-play" viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M8 5.5v13l11-6.5z"></path></svg>
+      </button>
+      <span id="npTime" class="np-time">0:00</span>
+      <div class="np-bar"><div id="npProgress" class="np-fill"></div></div>
+      <span class="np-time dim">0:30</span>
+    </div>
+    <div id="resonanceMini" class="res-mini" hidden>
+      <div class="lbl">Your resonance</div>
+      <div id="resonanceMiniTheme" class="res-mini-theme"></div>
+      <div id="resonanceMiniMeta" class="res-mini-meta"></div>
+    </div>
+    <button id="talkAgain" class="talk-again" type="button">
+      <span class="talk-again-orb" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0014 0M12 18v3"></path></svg></span>
+      <span><strong>Not quite it?</strong><br><span class="dim">Tap and tell me more.</span></span>
+    </button>
+  </section>
+
+  <!-- 3–5 · COMPANION -->
+  <section id="companion" class="companion" aria-label="Companion">
+    <div class="orb-wrap"><canvas id="voiceCanvas" class="voice-canvas" aria-hidden="true"></canvas></div>
+    <div id="statusLine" class="status-line" aria-live="polite"></div>
+    <h2 id="prompt" class="prompt">Tap and tell me what this does to you</h2>
+    <p id="userWords" class="user-words" hidden></p>
+    <p id="caption" class="caption" aria-live="polite"></p>
+    <ol id="thinkSteps" class="think-steps" hidden>
+      <li data-step="heard">Heard you</li>
+      <li data-step="why">Finding why it moves you…</li>
+      <li data-step="search">Searching the catalogue</li>
+    </ol>
+    <div class="mic-row">
+      <button id="micBtn" class="mic-btn" type="button" aria-label="Start talking">
+        <svg class="ic i-mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0014 0M12 18v3"></path></svg>
+        <span class="stop-square" aria-hidden="true"></span>
+        <span id="micLabel" class="mic-label">Stop &amp; send</span>
+      </button>
+      <div id="micHint" class="mic-hint">or press <kbd>Space</kbd></div>
+    </div>
+    <button id="seePicks" class="pill see-picks" type="button" hidden>See your picks</button>
+  </section>
+
+  <!-- 6–7 · UNDERSTOOD + PICKS -->
+  <section id="results" class="results" aria-label="Results">
+    <article id="understood" class="understood" aria-label="What I understood">
+      <div class="u-head">
+        <div class="lbl accent">What I understood</div>
+        <div class="u-badges"><span id="uSentiment" class="chip"></span><span id="uVoice" class="chip"></span></div>
+      </div>
+      <div id="uTheme" class="u-theme"></div>
+      <div class="u-row">
+        <div class="u-field"><span class="lbl">It's the</span>
+          <div class="seg" id="uAspect"><span data-v="lyrical">Lyrics</span><span data-v="musical">Music</span><span data-v="emotional">Emotion</span></div></div>
+        <div class="u-field"><span class="lbl">And it's</span>
+          <div class="seg" id="uScope"><span data-v="lasting">Lasting taste</span><span data-v="session">Just right now</span></div></div>
+        <div class="u-field"><span class="lbl">Voice energy</span>
+          <div class="meter-row"><div class="meter"><div id="uEnergy" class="meter-fill"></div></div><span id="uEnergyLabel" class="dim"></span></div></div>
+      </div>
+      <blockquote id="uQuote" class="u-quote"></blockquote>
+      <div class="u-themes"><span class="lbl">Searching for</span><span id="uThemes" class="chips"></span></div>
+    </article>
+
+    <div class="picks-head">
+      <div><h2 class="picks-title">For you</h2><div id="picksSub" class="dim">Songs that share it</div></div>
+      <button id="refreshPicks" class="pill small" type="button">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0114-5.3L20 9M20 4v5h-5M20 12a8 8 0 01-14 5.3L4 15M4 20v-5h5"></path></svg>Refresh
+      </button>
+    </div>
+    <div id="picksLoading" class="picks-loading" hidden>
+      <div class="loading-line"><span class="pulse-dot"></span><strong>Finding tracks that share it…</strong></div>
+      <div class="skel-grid"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+    </div>
+    <ul id="picks" class="picks" aria-label="Recommended tracks"></ul>
+  </section>
+</main>
+
+<!-- 8 · PROFILE -->
+<aside id="profilePanel" class="profile" aria-label="Your taste" hidden>
+  <div class="p-head">
+    <div><div class="live"><span class="live-dot"></span>Learning live · this session</div><h2>Your taste</h2></div>
+    <button id="profileClose" class="icon-btn" type="button" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+  <div class="p-sec"><div class="lbl">What moves you</div><ul id="pResonances" class="p-rows"></ul></div>
+  <div class="p-sec"><div class="lbl">How you find music</div><ul id="pSources" class="p-rows"></ul></div>
+  <div class="p-sec"><div class="lbl">Exploration</div>
+    <div class="dial"><div class="dial-track"></div><div id="pExploration" class="dial-knob"></div></div>
+    <div class="dial-labels"><span>Lesser-known</span><span class="dim">Mainstream</span></div></div>
+  <div class="p-sec"><div class="lbl">Artists</div><div id="pArtists" class="chips"></div></div>
+  <div class="p-sec"><div class="lbl">How your mood moved</div>
+    <svg id="pMood" class="mood" viewBox="0 0 480 96" role="img" aria-label="Mood over the session"></svg>
+    <div id="pMoodLabels" class="mood-labels"></div></div>
+</aside>
+
+<!-- 9 · RECAP -->
+<div id="recap" class="recap" hidden>
+  <div class="recap-copy">
+    <div id="recapEyebrow" class="eyebrow">Session complete</div>
+    <h1>Here's what<br>moves you.</h1>
+    <p class="dim">Ragam keeps this taste for next time. Share the card, or turn your likes into a playlist.</p>
+    <div class="recap-actions">
+      <button id="recapShare" class="btn primary" type="button">Share card</button>
+      <button id="recapPlaylist" class="btn light" type="button">Save likes as a playlist</button>
+      <button id="recapClose" class="btn" type="button">Back</button>
+    </div>
+  </div>
+  <article id="recapCard" class="recap-card" aria-label="Session recap card">
+    <div id="recapBg" class="recap-bg" aria-hidden="true"></div>
+    <div class="recap-inner">
+      <div class="recap-brand"><strong>Ragam</strong><span class="tag">on Deezer</span></div>
+      <div><div class="lbl">What moves me</div><div id="recapTheme" class="recap-theme"></div><div id="recapAspect" class="dim strong"></div></div>
+      <div><div class="lbl">My mood</div><div id="recapMoods" class="recap-moods"></div></div>
+      <div class="recap-disc"><div class="lbl">Best discovery</div>
+        <div class="recap-track"><div id="recapDiscCover" class="recap-cover" role="img" aria-label="Cover"></div>
+          <div><div id="recapDiscTitle" class="strong big"></div><div id="recapDiscNote" class="dim"></div></div></div></div>
+      <div id="recapStats" class="recap-stats dim"></div>
+    </div>
+  </article>
+</div>
+
+<!-- 10 · TOASTS -->
+<div id="toast" class="toasts" role="alert" aria-live="assertive"></div>
+
+<audio id="previewAudio" preload="none"></audio>
+</body>
+</html>
