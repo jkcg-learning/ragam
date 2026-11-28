@@ -11,6 +11,10 @@ const messages = {
   sdk_missing: 'Installez le SDK : npm run sdk:install, puis rechargez la page.',
   app_id_missing: 'Renseignez DEEZER_APP_ID dans .env, puis redémarrez.',
   playback_failed: 'Lecture indisponible. Vérifiez Premium, les droits du titre et votre connexion.',
+  llm_not_configured: 'Renseignez LLM_BASE_URL, LLM_API_KEY et LLM_MODEL dans .env, puis redémarrez.',
+  llm_failed: 'La conversation a échoué. Réessayez.',
+  stt_unavailable: 'La transcription vocale n’est pas encore branchée. Écrivez votre retour.',
+  stt_failed: 'La transcription a échoué. Réessayez ou écrivez votre retour.',
 };
 function fail(error) {
   // Upstream/SDK errors can contain credentials: only display known fixed messages.
@@ -54,6 +58,7 @@ async function loadSession() {
   $('login').disabled = !session.configured;
   for (const id of ['refresh', 'logout', 'search']) $(id).disabled = !session.authenticated;
   $('session-status').textContent = !session.configured ? messages.configure_client_id : session.authenticated ? 'Compte connecté · prêt à explorer.' : 'Connectez votre compte Deezer pour commencer.';
+  syncChat();
   $('sdk-status').textContent = !session.sdkAvailable ? messages.sdk_missing : !session.appId ? messages.app_id_missing : 'SDK disponible · choisissez un titre pour préparer le lecteur.';
 }
 function loadSdk() {
@@ -107,7 +112,7 @@ async function selectTrack(track) {
     p.queueList.setQueue([Playable.withDefault(new PlayableIdentifier(PlayableType.TRACK, track.id), new StreamContext(track.id, PlayableType.TRACK.name), ListenType.MOD)]);
     $('track-title').textContent = track.title; $('playback-status').textContent = 'Titre prêt. Cliquez sur Lire pour démarrer.';
     $('play').disabled = false; $('pause').disabled = false;
-  } catch (error) {fail(error);} finally {preparing = false;}
+  } catch (error) {fail(error);} finally {preparing = false; syncChat();}
 }
 $('search-form').addEventListener('submit', async event => {
   event.preventDefault(); $('message').textContent = ''; $('search').disabled = true;
@@ -130,5 +135,77 @@ $('pause').onclick = () => {if (player) player.pause();};
 $('volume').oninput = () => {if (player) player.setVolume(Number($('volume').value));};
 $('refresh').onclick = async () => {try {await post('/api/refresh'); await loadSession(); $('message').textContent = 'Session renouvelée.';} catch (error) {fail(error); await loadSession();}};
 $('logout').onclick = async () => {try {if (player) player.pause(); await post('/logout'); window.location.assign('/');} catch (error) {fail(error);}};
+let talking = false;
+function trackPayload() {
+  if (!selectedTrack) return null;
+  return {id: String(selectedTrack.id), title: String(selectedTrack.title || 'Titre')};
+}
+function syncChat() {
+  const ready = !!(session?.authenticated && selectedTrack) && !talking;
+  $('chat-send').disabled = !ready;
+  $('chat-talk').disabled = !ready;
+  $('chat-status').textContent = !session?.authenticated
+    ? 'Connectez-vous pour réagir à la musique.'
+    : !selectedTrack
+      ? 'Choisissez un titre, puis dites ce que vous en pensez.'
+      : 'La conversation suit toute la session. Titre en cours : ' + selectedTrack.title + '.';
+}
+function renderChat(turns, preferences) {
+  const log = $('chat-log');
+  log.replaceChildren();
+  for (const turn of turns || []) {
+    const line = document.createElement('p');
+    line.className = turn.role === 'user' ? 'user' : 'assistant';
+    line.textContent = (turn.role === 'user' ? 'Vous. ' : 'Réponse. ') + turn.text;
+    log.append(line);
+  }
+  const artists = Array.isArray(preferences?.artists) ? preferences.artists.join(', ') : '';
+  $('chat-prefs').textContent = preferences
+    ? ['Préférences', preferences.sentiment, preferences.mood, artists, preferences.notes].filter(Boolean).join(' · ')
+    : '';
+}
+async function sendChat(text) {
+  const track = trackPayload();
+  if (!track || !text.trim()) return;
+  $('message').textContent = '';
+  $('chat-send').disabled = true;
+  $('chat-talk').disabled = true;
+  try {
+    const data = await post('/chat', {text: text.trim(), track});
+    $('chat-text').value = '';
+    renderChat(data.turns, data.preferences);
+  } catch (error) {fail(error);} finally {syncChat();}
+}
+$('chat-form').addEventListener('submit', event => {event.preventDefault(); sendChat($('chat-text').value);});
+$('chat-talk').onclick = async () => {
+  if (talking || !trackPayload()) return;
+  talking = true;
+  syncChat();
+  $('chat-status').textContent = 'Écoute… parlez quelques secondes.';
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const mime = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+    const recorder = new MediaRecorder(stream, mime ? {mimeType: mime} : undefined);
+    const chunks = [];
+    recorder.ondataavailable = event => {if (event.data.size) chunks.push(event.data);};
+    const stopped = new Promise(resolve => {recorder.onstop = resolve;});
+    recorder.start();
+    await new Promise(resolve => setTimeout(resolve, 4000));
+    if (recorder.state !== 'inactive') recorder.stop();
+    await stopped;
+    const blob = new Blob(chunks, {type: recorder.mimeType || 'audio/webm'});
+    if (!blob.size || blob.size > 60000) throw new Error('stt_failed');
+    const response = await originalFetch('/voice', {method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': blob.type || 'audio/webm', 'X-CSRF-Token': session.csrf}, body: blob});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'stt_failed');
+    await sendChat(data.transcript);
+  } catch (error) {fail(error);} finally {
+    if (stream) stream.getTracks().forEach(item => item.stop());
+    talking = false;
+    syncChat();
+  }
+};
 window.addEventListener('unhandledrejection', () => fail(new Error('playback_failed')));
 loadSession().catch(fail);

@@ -373,6 +373,67 @@ class SampleTests(unittest.TestCase):
             self.assertEqual(token.result().status_code, 401)
         self.assertFalse(self.session()['authenticated'])
 
+    def llm_app(self, llm, settings=None):
+        from app import create_app
+        config = {'DEEZER_CLIENT_ID': 'test-client', 'DEEZER_APP_ID': 'test-app',
+                  'LLM_BASE_URL': 'https://llm.example/v1', 'LLM_API_KEY': 'secret-key', 'LLM_MODEL': 'demo'}
+        if settings:
+            config.update(settings)
+        return create_app(config, transport=self.transport, media_transport=self.media_transport,
+                          llm_transport=llm, now=lambda: self.now, root=self.root).test_client()
+
+    def model_body(self, reply='On garde celui-ci.', sentiment='like'):
+        payload = {'reply': reply, 'preferences': {'sentiment': sentiment, 'mood': 'calm',
+                                                    'artists': ['Daft Punk'], 'notes': 'veut du calme'}}
+        return 200, json.dumps({'choices': [{'message': {'content': json.dumps(payload)}}]}).encode()
+
+    def test_chat_requires_login_and_a_configured_model(self):
+        track = {'id': '1', 'title': 'One More Time'}
+        self.assertEqual(self.post('/chat', {'text': 'oui', 'track': track}).status_code, 401)
+        self.login()
+        self.assertEqual(self.post('/chat', {'text': 'oui', 'track': track}).get_json(), {'error': 'llm_not_configured'})
+        client = self.llm_app(lambda *args: self.model_body(), settings={'LLM_BASE_URL': 'http://llm.example/v1'})
+        self.login(client)
+        self.assertEqual(self.post('/chat', {'text': 'oui', 'track': track}, client=client).status_code, 400)
+
+    def test_chat_keeps_one_session_history_and_hides_the_key(self):
+        seen = []
+
+        def llm(url, payload, headers):
+            seen.append((url, payload, headers))
+            if len(seen) == 2:
+                return 200, b'{}'
+            return self.model_body()
+
+        client = self.llm_app(llm)
+        self.login(client)
+        track = {'id': '1', 'title': 'One More Time'}
+        first = self.post('/chat', {'text': "j'aime", 'track': track}, client=client)
+        self.assertEqual(first.status_code, 200)
+        body = first.get_json()
+        self.assertEqual(body['preferences']['sentiment'], 'like')
+        self.assertEqual(body['turns'][0], {'role': 'user', 'text': "j'aime"})
+        self.assertNotIn('secret-key', json.dumps(body))
+        self.assertEqual(seen[0][0], 'https://llm.example/v1/chat/completions')
+        self.assertEqual(seen[0][2]['Authorization'], 'Bearer secret-key')
+        self.assertIn('One More Time', seen[0][1]['messages'][-1]['content'])
+        self.assertEqual(self.post('/chat', {'text': 'trop calme', 'track': {'id': '2', 'title': 'Around'}}).status_code, 401)
+        failed = self.post('/chat', {'text': 'trop calme', 'track': {'id': '2', 'title': 'Around'}}, client=client)
+        self.assertEqual(failed.status_code, 502)
+        self.assertEqual(failed.get_json(), {'error': 'llm_failed'})
+        third = self.post('/chat', {'text': 'encore', 'track': {'id': '2', 'title': 'Around'}}, client=client)
+        roles = [item['role'] for item in seen[-1][1]['messages']]
+        self.assertEqual(roles, ['system', 'user', 'assistant', 'user'])
+        self.assertNotIn('trop calme', seen[-1][1]['messages'][-1]['content'])
+        self.assertIn('Around', seen[-1][1]['messages'][-1]['content'])
+        self.assertEqual(len(third.get_json()['turns']), 4)
+        for bad in ({'text': ''}, {'text': 'oui', 'track': {'id': '../x', 'title': 'No'}}, {'text': 'oui', 'url': 'https://evil.test', 'track': track}):
+            self.assertEqual(self.post('/chat', bad, client=client).status_code, 400)
+        self.post('/logout', client=client)
+        self.login(client)
+        self.post('/chat', {'text': 'nouveau', 'track': track}, client=client)
+        self.assertEqual([item['role'] for item in seen[-1][1]['messages']], ['system', 'user'])
+
 
 if __name__ == '__main__':
     unittest.main()
