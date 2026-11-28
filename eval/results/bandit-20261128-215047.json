@@ -1,0 +1,207 @@
+{
+ "config": {
+  "data": "../ragam/dataset",
+  "playlist_files": 1,
+  "sample": 600,
+  "rounds": 100,
+  "repeats": 5,
+  "prior_strength": 10,
+  "seed": 42,
+  "out": "eval/results"
+ },
+ "seconds": 37,
+ "test_playlists": 300,
+ "calibration_hit_rate": {
+  "title": 0.0457,
+  "cooc": 0.0689,
+  "popular": 0.0104
+ },
+ "policies": {
+  "fixed (today: title + cooc fusion)": [
+   7.873,
+   [
+    6.796,
+    8.987
+   ]
+  ],
+  "uniform random arm": [
+   6.198,
+   [
+    5.439,
+    7.043
+   ]
+  ],
+  "thompson, flat prior": [
+   7.969,
+   [
+    6.778,
+    9.205
+   ]
+  ],
+  "thompson, informed prior": [
+   8.155,
+   [
+    7.002,
+    9.362
+   ]
+  ],
+  "thompson, informed + discount 0.9": [
+   7.057,
+   [
+    6.079,
+    8.066
+   ]
+  ],
+  "single arm: title": [
+   5.033,
+   [
+    4.217,
+    5.957
+   ]
+  ],
+  "single arm: cooc": [
+   7.81,
+   [
+    6.653,
+    9.017
+   ]
+  ],
+  "single arm: popular": [
+   0.953,
+   [
+    0.72,
+    1.207
+   ]
+  ],
+  "oracle (best arm in hindsight)": [
+   8.907,
+   [
+    7.787,
+    10.134
+   ]
+  ]
+ },
+ "theme_led": {
+  "fixed (today: title + cooc fusion)": [
+   8.526,
+   [
+    6.551,
+    10.551
+   ]
+  ],
+  "uniform random arm": [
+   6.654,
+   [
+    5.284,
+    8.28
+   ]
+  ],
+  "thompson, flat prior": [
+   7.928,
+   [
+    6.092,
+    10.026
+   ]
+  ],
+  "thompson, informed prior": [
+   8.005,
+   [
+    6.256,
+    10.108
+   ]
+  ],
+  "thompson, informed + discount 0.9": [
+   7.179,
+   [
+    5.574,
+    9.108
+   ]
+  ],
+  "single arm: title": [
+   9.09,
+   [
+    7.243,
+    11.385
+   ]
+  ],
+  "single arm: cooc": [
+   5.051,
+   [
+    3.563,
+    6.846
+   ]
+  ],
+  "single arm: popular": [
+   0.897,
+   [
+    0.5,
+    1.5
+   ]
+  ],
+  "oracle (best arm in hindsight)": [
+   9.141,
+   [
+    7.244,
+    11.641
+   ]
+  ]
+ },
+ "paired_vs_fixed": {
+  "uniform random arm": [
+   -1.675,
+   [
+    -2.021,
+    -1.363
+   ]
+  ],
+  "thompson, flat prior": [
+   0.096,
+   [
+    -0.159,
+    0.377
+   ]
+  ],
+  "thompson, informed prior": [
+   0.282,
+   [
+    -0.001,
+    0.569
+   ]
+  ],
+  "thompson, informed + discount 0.9": [
+   -0.816,
+   [
+    -1.037,
+    -0.569
+   ]
+  ],
+  "single arm: title": [
+   -2.84,
+   [
+    -3.42,
+    -2.307
+   ]
+  ],
+  "single arm: cooc": [
+   -0.063,
+   [
+    -0.453,
+    0.337
+   ]
+  ],
+  "single arm: popular": [
+   -6.92,
+   [
+    -7.974,
+    -5.823
+   ]
+  ],
+  "oracle (best arm in hindsight)": [
+   1.033,
+   [
+    0.75,
+    1.35
+   ]
+  ]
+ }
+}

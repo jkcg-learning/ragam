@@ -1,6 +1,6 @@
 # Recommendation evaluation — protocol and runbook
 
-[Résumé en français](#résumé-en-français)
+[Version française complète](RECOMMENDATION_EVAL.fr.md) · [Résumé en français](#résumé-en-français)
 
 **Decision to make:** do the dataset's embedding vectors (collaborative and audio) recommend better than what the product does today (theme → public playlists → tracks)? If they do, is it worth building a mapping between Deezer tracks and dataset tracks so the product can use them?
 
@@ -20,6 +20,9 @@ Real playlists from the dataset stand in for listeners. Each method sees part of
 - **No leakage from the test set:** every index (popularity, titles, co-occurrence) is built **without** the test playlists.
 - **Metrics:** NDCG@50 and Recall@50, and their harmonic mean as the main score. These are the Track 2 metrics.
 - **Uncertainty:** each score comes with a 95 % bootstrap interval (1,000 resamples). Two methods whose intervals overlap are not told apart.
+- **Control playlists skipped:** `playlists_train-controls-*.parquet` (512 provenance-control playlists) are not real playlists and are never loaded.
+- **Vector universe:** only tracks found in at least `--min-count` (default 2) train playlists get vectors, to fit in RAM. This slightly handicaps the vector methods, since rarer tracks can still be found by title or co-occurrence; `--min-count 1` removes it on a big machine.
+- **Audio vectors** have 1,024 dimensions. By default they are shrunk to 128 by a fixed random projection, which roughly preserves cosine similarity; `--audio-dims 0` keeps all 1,024 (about 8× the RAM).
 
 ## Methods compared
 
@@ -97,7 +100,30 @@ Look at the `title+1` scenario first, then `title`:
 
 | Date | Who | Command | `title+1`: best method (score, CI) | `title`: best method | Decision |
 | --- | --- | --- | --- | --- | --- |
-| | | | | | |
+| 2026-11-28 | Briand (8 GB laptop, 981 s) | `--playlist-files 1 --sample 300 --audio` (vectors for tracks in ≥ 2 playlists, audio projected to 128 dims) | `title+cooc+collab` 0.110 (0.097–0.124); `title+cooc` 0.107; `cooc` 0.103 | `title` 0.075 (0.062–0.088) | Add track-playing co-occurrence; do not add the embeddings (see below) |
+
+### Reading of the 2026-11-28 run (300 playlists, 1 of 7 playlist files)
+
+`title+1` scenario (theme + track playing), harmonic score with 95 % interval:
+
+| Method | Score | 95 % CI |
+| --- | --- | --- |
+| title + cooc + collab | 0.110 | 0.097–0.124 |
+| title + cooc | 0.107 | 0.095–0.122 |
+| cooc | 0.103 | 0.089–0.119 |
+| title + cooc + collab + audio | 0.101 | 0.088–0.114 |
+| title + collab | 0.074 | 0.062–0.085 |
+| **title (offline twin of the live system)** | **0.073** | **0.060–0.087** |
+| collab | 0.035 | 0.027–0.043 |
+| popular (floor) | 0.012 | 0.009–0.016 |
+| audio | 0.006 | 0.004–0.009 |
+
+1. **Using the track playing is the real gain.** Adding its playlist co-occurrence to the theme takes the score from 0.073 to 0.107, a 47 % relative gain. The intervals do not overlap. This is the change to make.
+2. **The collaborative vectors add nothing measurable.** `title+cooc+collab` (0.110) vs `title+cooc` (0.107): the intervals overlap widely. Alone they score half of `title`, although they are probably advantaged by having been trained on these playlists.
+3. **The audio vectors hurt.** Alone they score below popularity, and adding them lowers the fusion (0.101 vs 0.110). Sounding alike is not what puts tracks in the same playlist. The 128-dimension projection may cost a little, but not enough to explain a score below the floor.
+4. **The same picture holds without a title** (`tracks5`): `cooc` 0.120, `cooc+collab` 0.110, `collab` 0.045, `audio` 0.007.
+
+**Decision (provisional until the full run or the leaderboard check):** do not build the Deezer ↔ dataset mapping for the embeddings. Add "tracks that share playlists with the track playing" to `/recommendations`. Open question: with the Deezer API only, where do these co-occurrences come from? Options: the dataset playlists (needs mapping the playing track by title + artist), or a Deezer mix of the track if the GraphQL API offers one (see `SCHEMA_NOTES.md`).
 
 ---
 

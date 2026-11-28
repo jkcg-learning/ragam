@@ -44,6 +44,9 @@ def load_playlists(data, max_files):
     files = sorted(glob.glob(str(Path(data) / 'playlists/train/*.parquet')))
     if not files:
         sys.exit(f'No playlist files under {data}/playlists/train')
+    # Provenance-control playlists (playlists_train-controls-*.parquet) are not real playlists: skip them.
+    files = [f for f in files if 'controls' not in Path(f).name]
+    files.sort(key=lambda f: -pq.ParquetFile(f).metadata.num_rows)
     if max_files:
         files = files[:max_files]
     tables = [pq.read_table(f, columns=['playlist_id', 'title', 'tracks']) for f in files]
@@ -59,17 +62,28 @@ def load_playlists(data, max_files):
     return titles, offsets, items, vocab
 
 
-def load_vectors(data, folder, column, vocab, dtype=np.int8):
-    """Dequantised, L2-normalised vectors for the tracks in vocab (missing rows stay zero)."""
+class Vectors:
+    """Dequantised, L2-normalised vectors for a universe of tracks (row r = track universe[r])."""
+    def __init__(self, universe, matrix, label):
+        self.universe, self.matrix, self.label = universe, matrix, label
+        self.row_of = None
+
+    def rows(self, tracks):
+        return [int(self.row_of[t]) for t in tracks if self.row_of[t] >= 0 and self.matrix[self.row_of[t]].any()]
+
+
+def load_vectors(data, folder, column, vocab, universe, n_tracks, project_dim=0, seed=0):
+    """Only tracks in `universe` are loaded, to fit in RAM. project_dim > 0 shrinks wide vectors
+    with a fixed Gaussian random projection, which roughly preserves cosine similarity."""
     files = sorted(glob.glob(str(Path(data) / folder / '*.parquet')))
     if not files:
         return None
-    matrix, dim = None, None
-    found = 0
+    subset = vocab.take(pa.array(universe))
+    matrix, dim, proj, found = None, None, None, 0
     for f in files:
         pf = pq.ParquetFile(f)
-        for batch in pf.iter_batches(batch_size=200_000, columns=['song_id', column, column + '_scale']):
-            pos = pc.index_in(batch.column('song_id'), value_set=vocab)
+        for batch in pf.iter_batches(batch_size=100_000, columns=['song_id', column, column + '_scale']):
+            pos = pc.index_in(batch.column('song_id'), value_set=subset)
             keep = pc.is_valid(pos)
             if not pc.any(keep).as_py():
                 continue
@@ -82,7 +96,10 @@ def load_vectors(data, folder, column, vocab, dtype=np.int8):
                 if not lengths.any():
                     continue
                 dim = int(lengths.max())
-                matrix = np.zeros((len(vocab), dim), dtype=np.float16)
+                out_dim = project_dim if 0 < project_dim < dim else dim
+                if out_dim != dim:
+                    proj = np.random.default_rng(seed).standard_normal((dim, out_dim)).astype(np.float32)
+                matrix = np.zeros((len(universe), out_dim), dtype=np.float16)
             valid = lengths == dim
             if not valid.any():
                 continue
@@ -90,14 +107,19 @@ def load_vectors(data, folder, column, vocab, dtype=np.int8):
             flat = np.asarray(vecs.flatten(), dtype=np.float32).reshape(-1, dim)
             scale = np.asarray(batch.column(column + '_scale').filter(pa.array(valid)), dtype=np.float32)
             flat *= scale[:, None]
+            if proj is not None:
+                flat = flat @ proj
             norms = np.linalg.norm(flat, axis=1, keepdims=True)
             flat /= np.where(norms > 0, norms, 1)
             matrix[pos[valid]] = flat.astype(np.float16)
             found += int(valid.sum())
     if matrix is None:
         return None
-    print(f'  {folder}: {found:,}/{len(vocab):,} tracks have a {column} ({dim} dims)', flush=True)
-    return matrix
+    vectors = Vectors(universe, matrix, f'{column} ({dim} dims' + (f' → {matrix.shape[1]} by projection' if proj is not None else '') + ')')
+    vectors.row_of = np.full(n_tracks, -1, dtype=np.int32)
+    vectors.row_of[universe] = np.arange(len(universe), dtype=np.int32)
+    print(f'  {folder}: {found:,}/{len(universe):,} universe tracks have a {vectors.label}', flush=True)
+    return vectors
 
 
 def load_names(data, vocab):
@@ -224,20 +246,23 @@ def m_vector(matrix, idx, title, seeds, k, fallback=None, chunk=200_000):
     """Nearest neighbours of the seeds' centroid. Title only: centroid of the title method's top 20."""
     if matrix is None:
         return []
-    anchor = list(seeds) or (fallback or [])[:20]
-    anchor = [a for a in anchor if matrix[a].any()]
+    vectors = matrix
+    anchor = vectors.rows(list(seeds) or (fallback or [])[:20])
     if not anchor:
         return []
-    q = matrix[anchor].astype(np.float32).mean(axis=0)
+    m = vectors.matrix
+    q = m[anchor].astype(np.float32).mean(axis=0)
     q /= np.linalg.norm(q) or 1
     best_s, best_i = [], []
-    for start in range(0, matrix.shape[0], chunk):
-        s = matrix[start:start + chunk].astype(np.float32) @ q
-        top = np.argpartition(-s, min(k + len(seeds) + 50, len(s) - 1))[:k + len(seeds) + 50]
+    want = k + len(seeds) + 50
+    for start in range(0, m.shape[0], chunk):
+        s = m[start:start + chunk].astype(np.float32) @ q
+        top = np.argpartition(-s, min(want, len(s) - 1))[:want]
         best_s.append(s[top]); best_i.append(top + start)
     s, i = np.concatenate(best_s), np.concatenate(best_i)
     seen = set(seeds)
-    return [int(t) for t in i[np.argsort(-s)] if t not in seen][:k]
+    tracks = vectors.universe[i[np.argsort(-s)]]
+    return [int(t) for t in tracks if t not in seen][:k]
 
 
 def rrf(lists, k, c=60):
@@ -323,7 +348,9 @@ def main():
     ap.add_argument('--playlist-files', type=int, default=1, help='how many playlist shards to load (0 = all 7)')
     ap.add_argument('--sample', type=int, default=300, help='test playlists')
     ap.add_argument('--seed', type=int, default=42)
-    ap.add_argument('--audio', action='store_true', help='also load audio embeddings (more RAM)')
+    ap.add_argument('--audio', action='store_true', help='also load audio embeddings (1024 dims, more RAM)')
+    ap.add_argument('--audio-dims', type=int, default=128, help='random-project audio vectors to this size (0 = keep 1024)')
+    ap.add_argument('--min-count', type=int, default=2, help='load vectors only for tracks in at least this many train playlists')
     ap.add_argument('--live', type=int, default=0, help='also run our live Deezer-API system on N test playlists')
     ap.add_argument('--out', default='eval/results')
     args = ap.parse_args()
@@ -334,11 +361,18 @@ def main():
     titles, offsets, items, vocab = load_playlists(args.data, args.playlist_files)
     queries = sample_queries(titles, offsets, items, args.sample, args.seed)
     print(f'  {len(queries)} test playlists (10–200 tracks, with a title), held out of every index', flush=True)
+    if not queries:
+        sys.exit('No usable test playlist in the loaded files: load more with --playlist-files.')
     print('Building indexes…', flush=True)
     idx = Index(titles, offsets, items, len(vocab), {q['playlist'] for q in queries})
     print('Loading vectors…', flush=True)
-    collab = load_vectors(args.data, 'tracks', 'collaborative_embedding', vocab)
-    audio = load_vectors(args.data, 'embeddings-audio', 'audio_embedding', vocab) if args.audio else None
+    # Only tracks in >= --min-count train playlists get vectors, to fit in RAM. This slightly handicaps
+    # the vector methods (rarer tracks can still be found by title or co-occurrence); --min-count 1 removes it.
+    universe = np.flatnonzero(idx.popularity >= args.min_count).astype(np.int64)
+    print(f'  vector universe: {len(universe):,} tracks in >= {args.min_count} train playlists', flush=True)
+    collab = load_vectors(args.data, 'tracks', 'collaborative_embedding', vocab, universe, len(vocab))
+    audio = (load_vectors(args.data, 'embeddings-audio', 'audio_embedding', vocab, universe, len(vocab),
+                          project_dim=args.audio_dims, seed=args.seed) if args.audio else None)
     live, live_stats = (None, None)
     if args.live:
         print('Loading names for the live system…', flush=True)
