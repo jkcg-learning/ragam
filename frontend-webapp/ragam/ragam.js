@@ -292,10 +292,14 @@
   /* ====================================================================== */
   /* States                                                                   */
   /* ====================================================================== */
-  let state = 'idle', currentTrack = null, recTimer = null, recStart = 0, hasPicks = false, viewVersion = 0;
+  let state = 'idle', currentTrack = null, recTimer = null, recStart = 0, hasPicks = false;
 
   function syncPicksLink() {
-    $('seePicks').hidden = !(body.classList.contains('mode-talk') && hasPicks);
+    const link = $('seePicks');
+    const hasReflection = !$('understood').hidden;
+    link.hidden = !(body.classList.contains('mode-talk') &&
+      (hasReflection || hasPicks || !$('picksLoading').hidden || !$('picksEmpty').hidden));
+    link.textContent = hasReflection ? 'See what I understood' : 'See your picks';
   }
 
   function setMode(mode) {
@@ -332,7 +336,7 @@
       ? [el('kbd', null, 'Space'), ' ', el('kbd', null, 'Esc'), ' to cancel']
       : ['or press ', el('kbd', null, 'Space')]));
     $('prompt').textContent = next === 'listening' ? "Go on, I'm listening."
-      : liveVoice ? 'Talk whenever you’re ready' : 'Tap and tell me what this does to you';
+      : liveVoice ? '' : 'Tap and tell me what this does to you';
     $('thinkSteps').hidden = next !== 'thinking';
     if (next === 'listening') { showUserWords(''); $('caption').textContent = ''; }
     $('userWords').hidden = !(next === 'thinking' || next === 'speaking') || !$('userWords').textContent;
@@ -405,13 +409,15 @@
   /* ====================================================================== */
   const audio = {
     node: null, fake: null, fakePos: 0, owner: null, previewTrack: null,
-    originalVolume: null, ducked: false, fade: null,
+    originalVolume: null, ducked: 1, fade: null, playRevision: 0,
     init() {
       this.node = $('previewAudio');
       this.node.addEventListener('timeupdate', () => { if (this.owner === 'hero') this.progress(this.node.currentTime, this.node.duration || 30); });
       this.node.addEventListener('ended', () => { this.setPaused(true); emit('previewEnded', this.previewTrack); });
       $('npPlay').addEventListener('click', () => this.toggleHero());
       $('npReplay').addEventListener('click', () => this.replay());
+      $('npLike').addEventListener('click', () => { if (currentTrack) emit('heroLike', currentTrack); });
+      $('npDislike').addEventListener('click', () => { if (currentTrack) emit('heroDislike', currentTrack); });
     },
     progress(pos, dur) {
       $('npProgress').style.width = `${clamp(pos / (dur || 30), 0, 1) * 100}%`;
@@ -425,13 +431,14 @@
       if (p && state === 'playing') { /* stay in playing: the companion is still ready */ }
     },
     playHero(track) {
+      const revision = ++this.playRevision;
       this.stopAll(); this.owner = 'hero'; this.previewTrack = track;
       this.progress(0, 30);
       this.setPaused(false);
       if (track && track.preview) {
         this.node.src = track.preview;
         return this.node.play().then(() => true, () => {
-          if (this.previewTrack === track) this.setPaused(true);
+          if (this.playRevision === revision) this.setPaused(true);
           return false;
         });
       }
@@ -461,13 +468,16 @@
       if (pick.preview) { this.node.src = pick.preview; this.node.play().catch(() => {}); }
     },
     stopAll() { clearInterval(this.fake); this.node.pause(); },
+    // duck(true) = speech level (25 %), duck(false) = full volume, duck(0.5) = any level in between.
     duck(on) {
-      if (on === this.ducked) return;
-      this.ducked = on;
+      const level = on === true ? 0.25 : on === false ? 1 : clamp(+on || 1, 0, 1);
+      if (level === this.ducked) return;
+      this.ducked = level;
       cancelAnimationFrame(this.fade);
       const from = this.node.volume;
       this.originalVolume ??= from;
-      const target = on ? this.originalVolume * 0.25 : this.originalVolume;
+      const target = this.originalVolume * level;
+      on = level < 1;
       const started = performance.now();
       const step = (now) => {
         const fraction = clamp((now - started) / 160, 0, 1);
@@ -479,7 +489,20 @@
     }
   };
 
+  // Highlights the now-playing 👍/👎: 'like', 'dislike' or null.
+  function setVerdict(verdict) {
+    for (const [id, v] of [['npLike', 'like'], ['npDislike', 'dislike']]) {
+      const on = verdict === v;
+      $(id).classList.toggle('on', on);
+      $(id).setAttribute('aria-pressed', String(on));
+      if (on) { $(id).classList.remove('pop'); void $(id).offsetWidth; $(id).classList.add('pop'); }
+    }
+  }
+
+  let pendingVoicePreview = null;
+
   function playerSnapshot() {
+    if (pendingVoicePreview?.revision === audio.playRevision) return pendingVoicePreview.previous;
     const track = audio.previewTrack || currentTrack;
     const node = audio.node;
     const playback = !track?.preview || node.error ? 'unavailable' :
@@ -487,8 +510,14 @@
     return {track: track ? {id: String(track.id), title: track.title, artist: track.artist || ''} : null, playback};
   }
 
-  function setTrack(track) {
-    viewVersion += 1;
+  function clearDiscovery() {
+    hasPicks = false; $('picks').textContent = ''; $('resonanceMini').hidden = true;
+    $('understood').hidden = true; $('picksEmpty').hidden = true;
+    $('picksSub').textContent = 'Recommended from your listening';
+    setPicksLoading(false);
+  }
+
+  function renderTrack(track, keepView) {
     currentTrack = track;
     $('npTitle').textContent = track.title;
     $('npArtist').textContent = track.artist;
@@ -496,12 +525,54 @@
     setCover($('npCover'), track.cover, track.title + track.artist);
     setCover($('bgCover'), track.cover, track.title + track.artist);
     if (!liveVoice) { $('caption').textContent = ''; showUserWords(''); }
-    hasPicks = false; $('picks').textContent = ''; $('resonanceMini').hidden = true;
-    $('understood').hidden = true; $('picksEmpty').hidden = true;
-    $('picksSub').textContent = 'Recommended from your listening';
-    setMode('talk');
+    setVerdict(null);
+    clearDiscovery();
+    if (!keepView || body.classList.contains('mode-empty')) setMode('talk');
+    else syncPicksLink();
     if (!liveVoice) setState('playing');
+  }
+
+  function setTrack(track, {keepView = false} = {}) {
+    renderTrack(track, keepView);
     return audio.playHero(track);
+  }
+
+  async function playVoiceTrack(track, current) {
+    if (pendingVoicePreview || !track.preview) return false;
+    const previous = playerSnapshot();
+    const oldTrack = audio.previewTrack;
+    const position = audio.node.currentTime;
+    const duration = audio.node.duration;
+    const playback = audio.playHero(track);
+    const revision = audio.playRevision;
+    pendingVoicePreview = {revision, previous};
+    let timeout;
+    const deadline = new Promise((resolve) => { timeout = setTimeout(() => resolve(false), 3500); });
+    const started = await Promise.race([playback, deadline]);
+    clearTimeout(timeout);
+    pendingVoicePreview = null;
+    if (audio.playRevision !== revision) return false;
+    if (started && current()) {
+      renderTrack(track, true);
+      return true;
+    }
+
+    const restoreRevision = ++audio.playRevision;
+    audio.stopAll();
+    audio.previewTrack = oldTrack;
+    if (oldTrack?.preview) {
+      audio.node.src = oldTrack.preview;
+      audio.node.currentTime = position;
+      audio.progress(position, duration);
+      if (previous.playback === 'playing') {
+        audio.node.play().then(() => {
+          if (audio.playRevision === restoreRevision) audio.setPaused(false);
+        }).catch(() => {});
+      }
+    }
+    audio.setPaused(true);
+    if (previous.playback === 'ended') $('npReplay').hidden = false;
+    return false;
   }
 
   /* ====================================================================== */
@@ -537,8 +608,9 @@
     $('resonanceMiniTheme').textContent = r.theme ? `“${r.theme}”` : '';
     $('resonanceMiniMeta').textContent = [ASPECT[r.aspect], r.scope === 'lasting' ? 'lasting taste' : 'just right now', sl.toLowerCase()].filter(Boolean).join(' · ');
     $('picksSub').textContent = r.theme ? `Songs that share “${r.theme}”` : 'Recommended from your listening';
-    if (focus) setMode('results');
     const u = $('understood'); u.hidden = false; u.style.animation = 'none'; void u.offsetWidth; u.style.animation = '';
+    if (focus) setMode('results');
+    else syncPicksLink();
   }
 
   /* ====================================================================== */
@@ -547,9 +619,20 @@
   let picks = [];
 
   function reasonChips(p) {
-    const out = [], r = p.reason || {}, near = r.goes_with;
+    const out = [], r = p.reason || {}, near = r.goes_with, blend = r.blend;
+    if (r.sounds_like) out.push(`Sounds like ${r.sounds_like}`);
+    if (blend?.mode === 'bridge') {
+      out.push(`For both of you · ${blend.between.join(' & ')}`);
+      out.push(blend.playlist_count ? `${blend.playlist_count} shared playlist${blend.playlist_count === 1 ? '' : 's'}`
+        : 'Related to both sides');
+    } else if (blend?.mode === 'for') {
+      out.push(`For ${blend.person || 'you'} · like ${blend.via}`);
+    }
     if (near) out.push(near.source === 'dataset' ? `Often with “${near.with}” · ${near.count} playlists` : `In the Deezer mix of “${near.with}”`);
+    const MOMENTS = {'morning': 'For your morning', 'afternoon': 'For your afternoon', 'evening': 'For your evening',
+      'late night': 'For a late night'};
     (r.themes || []).forEach((t) => {
+      if (MOMENTS[t.theme]) { out.push(MOMENTS[t.theme]); return; }
       const n = (t.playlists || []).length;
       out.push(n === 1 ? `“${t.theme}” · ${t.playlists[0].title}` : `“${t.theme}” · ${n} playlists`);
     });
@@ -558,7 +641,16 @@
   }
   function whySentence(p) {
     if (p.why) return p.why;
-    const r = p.reason || {}, parts = [], near = r.goes_with;
+    const r = p.reason || {}, parts = [], near = r.goes_with, blend = r.blend;
+    if (r.sounds_like) parts.push(`Deezer lists this artist among the closest to ${r.sounds_like}, the song you were playing.`);
+    if (blend?.mode === 'bridge') {
+      const names = (blend.playlists || []).map((pl) => `“${pl.title}”`).join(', ');
+      parts.push(blend.playlist_count
+        ? `It bridges ${blend.between.join(' and ')}: it's in ${blend.playlist_count} public playlist${blend.playlist_count === 1 ? '' : 's'} that already mix both tastes${names ? ` (${names})` : ''}.`
+        : `Deezer relates this artist to both of your tastes (${blend.between.join(' and ')}).`);
+    } else if (blend?.mode === 'for') {
+      parts.push(`Picked for ${blend.person || 'you'}: Deezer relates this artist to ${blend.via}. Your tastes are far apart, so the picks take turns.`);
+    }
     if (near) parts.push(near.source === 'dataset'
       ? `It's often in the same playlists as “${near.with}” (${near.count} of the ${near.total} that contain it).`
       : `It's in Deezer's mix of “${near.with}”.`);
@@ -641,6 +733,7 @@
     $('picks').setAttribute('aria-busy', String(!!on));
     if (on && focus) setMode('results');
     if (on) $('picksEmpty').hidden = true;
+    syncPicksLink();
   }
 
   /* ====================================================================== */
@@ -718,6 +811,21 @@
     setCover($('recapDiscCover'), disc.cover, (disc.title || '') + (disc.artist || ''));
     setCover($('recapBg'), currentTrack && currentTrack.cover, currentTrack ? currentTrack.title + currentTrack.artist : 'ragam');
     const st = $('recapStats'); st.textContent = ''; (d.stats || []).forEach((s) => st.append(el('span', null, s)));
+    // "My discoveries": new artists met through Ragam, how many are lesser-known, Loved Tracks, new genres.
+    const f = d.finds, row = $('recapFinds');
+    row.textContent = '';
+    $('recapFindsBlock').hidden = !f;
+    if (f) {
+      [[f.artists.length, f.artists.length === 1 ? 'new artist' : 'new artists'], [f.lesser, 'lesser-known'],
+        [f.loved, 'in Loved Tracks'], [f.genres, f.genres === 1 ? 'new genre' : 'new genres']].forEach(([n, label]) => {
+        const tile = el('div', 'find' + (n ? '' : ' zero'));
+        tile.append(el('strong', null, String(n)), el('span', null, label));
+        row.append(tile);
+      });
+      $('recapArtists').textContent = f.artists.length
+        ? f.artists.slice(0, 4).join(' · ') + (f.artists.length > 4 ? ` +${f.artists.length - 4}` : '')
+        : 'Like or play a pick to meet new artists.';
+    }
     $('recap').hidden = false; $('recapShare').focus();
   }
   function hideRecap() { $('recap').hidden = true; }
@@ -786,7 +894,6 @@
   function initSearch() {
     const input = $('searchInput');
     input.addEventListener('input', () => {
-      viewVersion += 1;
       clearSearch();
       const q = input.value.trim();
       if (!q) return;
@@ -843,8 +950,9 @@
 
   function wire() {
     $('micBtn').addEventListener('click', toggleMic);
-    $('talkAgain').addEventListener('click', () => { viewVersion += 1; setMode('talk'); if (!liveVoice) toggleMic(); });
-    $('seePicks').addEventListener('click', () => { viewVersion += 1; setMode('results'); });
+    $('talkAgain').addEventListener('click', () => { setMode('talk'); if (!liveVoice) toggleMic(); });
+    $('seePicks').addEventListener('click', () => setMode('results'));
+    $('backToListening').addEventListener('click', () => { setMode('talk'); $('micBtn').focus(); });
     $('resultsVoiceEnd').addEventListener('click', () => emit('micStop'));
     $('profileToggle').addEventListener('click', () => toggleProfile());
     $('profileClose').addEventListener('click', () => { toggleProfile(false); $('profileToggle').focus(); });
@@ -930,21 +1038,22 @@
       $('resultsVoice').hidden = !active;
     },
     setVoiceStatus,
-    get viewVersion() { return viewVersion; },
-    get searchFocused() { return document.activeElement === $('searchInput'); },
+    get showingPicks() { return body.classList.contains('mode-results'); },
     playerSnapshot,
     replayPreview: () => audio.replay(),
     pausePreview: () => { audio.node.pause(); audio.setPaused(true); },
-    showPicks: () => setMode('results'),
     duckMusic: (duck) => audio.duck(duck),
+    setVerdict,               // ('like' | 'dislike' | null) now-playing thumbs state
     setVoiceLevel,            // (0..1, bands[] 0..1) — call per animation frame while recording / speaking
     attachAnalyser,           // (AnalyserNode | null) — or let the orb read a Web Audio analyser itself
     setTrack,                 // ({title, artist, cover, preview})
+    playVoiceTrack,
     showUserWords,            // (text) — the listener's transcript
     setThinkingStep,          // ('heard' | 'why' | 'search')
     showReply,                // (text, ms) → Promise, caption reveals word by word over ms
     showUnderstood,           // (chatTurn, voiceMood)
     setPicksLoading,          // (bool)
+    clearDiscovery,
     renderPicks,              // (Pick[])
     renderProfile,            // (Profile)
     toggleProfile,            // (open?)
