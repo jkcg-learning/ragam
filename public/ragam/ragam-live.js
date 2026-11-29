@@ -147,6 +147,8 @@
     conversation?.sync();
   }
 
+  const VOICE_ON_LEVEL = 0.5;  // music volume while the mic is open: less leaks into the mic
+
   function stopVoice() {
     const active = conversation;
     conversation = null;
@@ -162,7 +164,7 @@
     clearTimeout(turnTimeout);
     ui.attachAnalyser(null);
     ui.setState('playing');
-    ui.duckMusic(false);
+    ui.duckMusic(conversation ? VOICE_ON_LEVEL : false);
   }
 
   function voiceEvent(active, type, value) {
@@ -181,6 +183,9 @@
       ui.setThinkingStep('heard');
       if (transcript) ui.showUserWords(transcript);
       turnTimeout = setTimeout(() => ui.setVoiceStatus('Still working…'), 4000);
+    } else if (type === 'partial') {
+      // Live captions: what Ragam is hearing, while the listener is still talking.
+      if (value) { ui.showUserWords(value + '…'); ui.setVoiceStatus('Hearing: “' + value + '…”'); }
     } else if (type === 'transcript') {
       transcript = value;
       const track = ui.playerSnapshot().track;
@@ -351,6 +356,102 @@
     );
   }
 
+  /* ---------- Loved Tracks on Deezer (Pipe favourites) ---------- */
+  const loved = new Set();   // track ids saved to Loved Tracks this session
+  let favoriteOps = null;    // add/remove mutations, discovered once from the schema
+  const TYPE_REF = 'type { kind name ofType { kind name ofType { kind name ofType { kind name } } } }';
+  const typeString = (t) => t.kind === 'NON_NULL' ? typeString(t.ofType) + '!' : t.kind === 'LIST' ? `[${typeString(t.ofType)}]` : t.name;
+  const isList = (t) => !!t && (t.kind === 'LIST' || isList(t.ofType));
+  const baseType = (t) => t?.ofType ? baseType(t.ofType) : t;
+  async function favoriteOp(fields, pattern) {
+    const field = fields.find((f) => pattern.test(f.name) && f.args.length);
+    if (!field) return null;
+    const arg = field.args.find((a) => /track|input/i.test(a.name)) || field.args[0];
+    const select = ['SCALAR', 'ENUM'].includes(baseType(field.type)?.kind) ? '' : ' { __typename }';
+    const query = `mutation Fav($v: ${typeString(arg.type)}) { ${field.name}(${arg.name}: $v)${select} }`;
+    const argBase = baseType(arg.type);
+    if (argBase.kind !== 'INPUT_OBJECT') return {query, value: (id) => isList(arg.type) ? [id] : id};
+    const info = await pipe(`{ __type(name: "${argBase.name}") { inputFields { name ${TYPE_REF} } } }`);
+    const inner = (info.__type?.inputFields || []).find((f) => /track/i.test(f.name));
+    if (!inner) return null;
+    return {query, value: (id) => ({[inner.name]: isList(inner.type) ? [id] : id})};
+  }
+  async function findFavoriteOps() {
+    if (favoriteOps) return favoriteOps;
+    const data = await pipe(`{ __schema { mutationType { fields { name args { name ${TYPE_REF} } ${TYPE_REF} } } } }`);
+    const fields = data.__schema?.mutationType?.fields || [];
+    const ops = {add: await favoriteOp(fields, /^addTracks?ToFavou?rites?$/i),
+      remove: await favoriteOp(fields, /^(removeTracks?FromFavou?rites?|deleteTracks?FromFavou?rites?)$/i)};
+    if (!ops.add) throw new Error('pipe_error');
+    return (favoriteOps = ops);
+  }
+  async function setLoved(track, on) {
+    const id = trackFields(track).track_id;
+    if (!id || !session?.authenticated) return false;
+    if (on === loved.has(id)) return true;
+    try {
+      const op = (await findFavoriteOps())[on ? 'add' : 'remove'];
+      if (!op) return false;
+      const data = await pipe(op.query, {v: op.value(id)});
+      const typename = JSON.stringify(data).match(/"__typename":"([^"]*)"/)?.[1] || '';
+      if (/error|fail/i.test(typename)) return false;
+      if (on) loved.add(id); else loved.delete(id);
+      return true;
+    } catch { return false; }
+  }
+
+  const CHECK_ICON = 'M5 12.5l4.5 4.5L19 7.5';
+  function confirmToast(title, body, extra = {}) {
+    ui.showToast({kind: 'ok', icon: CHECK_ICON, title, body, action: '', ms: 4000, ...extra});
+  }
+  const isPlaying = (track) => ui.playerSnapshot().track?.id === String(track.id);
+
+  // After a like is recorded (voice or button): remember it, save it to Loved Tracks, say so.
+  async function afterLike(track) {
+    if (!liked.some((p) => p.id === track.id)) liked.push(track);
+    if (isPlaying(track)) ui.setVerdict('like');
+    const saved = await setLoved(track, true);
+    confirmToast(`Liked “${track.title}”`, saved ? 'Saved to your Loved Tracks on Deezer.' : 'Ragam will remember it.', {
+      action: 'Undo', onAction: () => unlike(track), ms: 5000});
+  }
+  async function unlike(track) {
+    const index = liked.findIndex((p) => p.id === track.id);
+    if (index >= 0) liked.splice(index, 1);
+    if (isPlaying(track)) ui.setVerdict(null);
+    await setLoved(track, false);
+  }
+  // After a dislike is recorded: forget any like, and say what happened to the music.
+  async function afterDislike(track, replacement) {
+    await unlike(track);
+    if (isPlaying(track)) ui.setVerdict('dislike');
+    const next = replacement?.ok ? replacement.track : null;
+    confirmToast(next ? `Skipped “${track.title}”` : 'Noted: not for you',
+      next ? `Now playing “${next.title}”.` : 'Ragam will steer away from songs like it.', next ? {
+        action: 'Undo', ms: 5000, onAction: () => { ui.setTrack(track); trackSelected(track); }} : {});
+  }
+
+  // 👍 / 👎 on the song now playing.
+  ui.on('heroLike', async (track) => {
+    if (liked.some((p) => p.id === track.id)) return unlike(track);  // a second tap undoes the like
+    if (listening?.track === track) reportListen();
+    ui.setVerdict('like');
+    try {
+      const saved = await feedback({type: 'accept', ...trackFields(track), resonance_id: discovery?.resonanceId});
+      ui.renderProfile(toProfile(saved.profile));
+    } catch (error) { ui.setVerdict(null); return fail(error); }
+    afterLike(track);
+  });
+  ui.on('heroDislike', async (track) => {
+    if (listening?.track === track) reportListen();
+    ui.setVerdict('dislike');
+    try {
+      const saved = await feedback({type: 'reject', ...trackFields(track)});
+      ui.renderProfile(toProfile(saved.profile));
+    } catch (error) { ui.setVerdict(null); return fail(error); }
+    const replacement = await advance([], () => true, {prefetch: true});
+    afterDislike(track, replacement);
+  });
+
   async function reflect(command, current) {
     const heard = tracksById.get(command.track_id) || ui.playerSnapshot().track;
     const previous = tracksById.get(command.previous_id);
@@ -396,6 +497,9 @@
       if (replacement?.ok) prefetchPicks(ui.playerSnapshot().track);
       return {ok: false, error: 'reflection_unavailable'};
     }
+    // Same follow-up as the 👍/👎 buttons: Loved Tracks, highlighted button, a visible confirmation.
+    if (type === 'accept') afterLike(preferred);
+    if (type === 'reject') afterDislike(preferred, replacement);
     if (replacement?.ok && ui.playerSnapshot().track?.id === replacement.track.id) {
       prefetchPicks(replacement.track);
       return replacement;
@@ -444,8 +548,21 @@
       trackSelected(pick);
       return await playback ? {ok: true, track: ui.playerSnapshot().track} : {ok: false, error: 'no_playable_recommendation'};
     }
+    // A suggestion is a new turn: its own "What I understood" card (not the previous one), and
+    // picks the listener has not been shown yet when there are enough of them.
     const original = selection;
-    const picks = await queueDiscovery({...discovery}, fetchPicks(undefined, themes), current);
+    const shown = new Set((discovery?.picks || []).map((pick) => pick.id));
+    const ranking = fetchPicks(undefined, themes).then((list) => {
+      const fresh = list.filter((pick) => !shown.has(pick.id));
+      return fresh.length >= 3 ? fresh : list;
+    });
+    const asked = {
+      resonance: {theme: themes.length ? themes.join(' · ') : `More like “${state.track.title}”`,
+        listener_words: command.listener_words || ''},
+      preferences: {sentiment: 'neutral'},
+      search: {themes, artists: []},
+    };
+    const picks = await queueDiscovery({turn: asked, mood: null}, ranking, current);
     if (selection !== original || !current()) return {ok: false, error: 'player_changed'};
     return {ok: Boolean(picks.length), tracks: picks.slice(0, 3).map(({id, title, artist}) => ({id, title, artist}))};
   }
@@ -464,7 +581,8 @@
   async function react(pick, type) {
     if (listening?.track === pick) reportListen();  // the listen first, then the verdict
     await feedback({type, ...trackFields(pick), resonance_id: discovery?.resonanceId});
-    if (type === 'accept') liked.push(pick);
+    if (type === 'accept') afterLike(pick);
+    else unlike(pick);
     refreshProfile();
     return queueDiscovery({...discovery}, fetchPicks());
   }

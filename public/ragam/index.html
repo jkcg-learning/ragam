@@ -72,6 +72,16 @@
       <div class="np-bar"><div id="npProgress" class="np-fill"></div></div>
       <span class="np-time dim">0:30</span>
     </div>
+    <div class="np-verdict" role="group" aria-label="Your verdict on this song">
+      <button id="npLike" class="verdict like" type="button" aria-pressed="false" title="I like it: save to Loved Tracks">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11v9H4v-9zM7 11l4-8a2 2 0 012 2v4h5.5a2 2 0 012 2.3l-1.2 7A2 2 0 0117.3 20H7"></path></svg>
+        <span>Love it</span>
+      </button>
+      <button id="npDislike" class="verdict dislike" type="button" aria-pressed="false" title="Not for me: skip to the next pick">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 13V4h3v9zM17 13l-4 8a2 2 0 01-2-2v-4H5.5a2 2 0 01-2-2.3l1.2-7A2 2 0 016.7 4H17"></path></svg>
+        <span>Not for me</span>
+      </button>
+    </div>
     <button id="npReplay" class="pill small" type="button" hidden>Replay preview</button>
     <div id="resonanceMini" class="res-mini" hidden>
       <div class="lbl">Your resonance</div>
