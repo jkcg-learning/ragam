@@ -22,6 +22,8 @@ Run `npx playwright-core install chromium` followed by `npm run test:discovery` 
 | 12. Search without play | Say “Find songs by Ed Sheeran,” while another preview is playing. | Pipecat logs `search_catalogue` with a match count, and the reply names matching tracks. Playback stays on the same preview and there is no preference feedback. |
 | 13. Follow-up after a search | After the search answer, say “Play a song by Ed Sheeran.” | The search turn completes after its spoken answer. `play_track` runs on the next turn. If voice is stalled for 18 seconds, the app offers a fresh voice session and keeps the current music playback state. |
 | 14. Change the mood | While a preview plays, say “I need something calm.” In a separate turn, say “Suggest a few calm songs.” | The first request starts the highest-ranked playable match for the requested mood and confirms after playback starts. The second prepares ranked options while keeping the current track. Neither action saves a taste preference. |
+| 15. Listening together | Say “I’m with Maya. She loves Khruangbin and I’m into Radiohead. Find something between us.” | Ragam shows bridge picks informed by both people, leaves the current track playing, and does not invent either person’s taste. |
+| 16. End session and recap | Like one track, then say “Let’s wrap up.” Wait for the goodbye audio to finish. | The recap appears after the goodbye, voice ends, the liked track is available to save as a Deezer playlist, and the recap reflects the session’s discoveries. |
 
 Voice energy is an acoustic loudness estimate, not an emotion label. The Emotion chip describes what the listener says moves them. When a turn has too little reliable audio for an estimate, the indicator is omitted.
 
