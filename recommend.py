@@ -70,6 +70,17 @@ def clean_themes(themes):
     return out[:MAX_THEMES]
 
 
+def broader_queries(theme):
+    """Shorter playlist searches for a theme that found nothing: playlist titles are short and
+    generic ("Nostalgia", "Slow songs"), the listener's phrase usually is not."""
+    words = [w for w in re.findall(r"[\wÀ-ÿ'-]+", theme.lower()) if len(w) > 2 and w not in STOPWORDS]
+    out = []
+    for query in (' '.join(words[:2]), ' '.join(words[-2:]), words[0] if words else ''):
+        if query and query != theme.lower() and query not in out:
+            out.append(query)
+    return out[:2]
+
+
 def themes_from_text(text):
     """Keyword fallback until /chat extracts real themes with the LLM."""
     # Apostrophes split French elisions (j'aimerais -> j, aimerais).
@@ -166,6 +177,18 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
                 return theme, []
 
         found = dict(pool.map(playlists_for, weights))
+        # A theme with no playlist gets broader searches, kept under the listener's theme so the
+        # reason stays honest (it shows the playlist titles that matched).
+        broader = {q: theme for theme, playlists in found.items() if not playlists
+                   for q in broader_queries(theme) if q not in {t.lower() for t in found}}
+        for query, playlists in pool.map(playlists_for, list(broader)):
+            if playlists:
+                found[broader[query]] = found[broader[query]] + playlists
+        # Still nothing at all: fall back to the playing song's genre (or artist), like a first listen.
+        if seed_fallback and seed and not any(found.values()) and not artists:
+            for theme, playlists in pool.map(playlists_for, clean_themes(seed_genres[:2] or [seed['artist']['name']])):
+                found[theme] = playlists
+                weights.setdefault(theme, 1.0)
 
         def tracks_for(item):
             theme, playlist = item
