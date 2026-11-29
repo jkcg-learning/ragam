@@ -20,6 +20,7 @@ from catalog import Catalog, CatalogError
 from cooc import CoocIndex
 from learning import ProfileStore, register_learning
 from media import fetch_media, valid_media
+from blend import blend
 from recommend import recommend, themes_from_text
 import voice
 from flask import Response, Flask, g, jsonify, redirect, request, send_file
@@ -793,6 +794,29 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
             return error('no_themes', 400)
         except CatalogError:
             return error('catalog_failed', 502)
+
+    @app.get('/recommendations/blend')
+    def recommendations_blend():
+        """Listening together. ?people=[{"name": "Maya", "artists": ["Khruangbin"]}, {"name": null,
+        "artists": ["Radiohead"]}] (JSON, 2-3 people) [&limit=6]. Songs between their tastes (blend.py)."""
+        try:
+            people = json.loads(request.args.get('people', ''))
+            limit = min(10, max(1, int(request.args.get('limit', 6))))
+        except ValueError:
+            return error('invalid_request', 400)
+        exclude = []
+        if g.session:
+            learning.sync_into(g.session)  # never bring back what the listener rejected
+            with g.session.lock:
+                exclude = list(g.session.profile.get('exclude', []))
+        try:
+            result = blend(catalog, people, limit=limit, exclude=exclude)
+        except ValueError:
+            return error('need_two_people', 400)
+        except CatalogError:
+            return error('catalog_failed', 502)
+        app.logger.info('Blend people=%d mode=%s tracks=%d', len(result['people']), result['mode'], len(result['tracks']))
+        return jsonify(result)
 
     @app.post('/chat')
     def chat():

@@ -619,7 +619,13 @@
   let picks = [];
 
   function reasonChips(p) {
-    const out = [], r = p.reason || {}, near = r.goes_with;
+    const out = [], r = p.reason || {}, near = r.goes_with, blend = r.blend;
+    if (blend?.mode === 'bridge') {
+      out.push(`For both of you · ${blend.between.join(' & ')}`);
+      out.push(`${blend.playlist_count} shared playlist${blend.playlist_count === 1 ? '' : 's'}`);
+    } else if (blend?.mode === 'for') {
+      out.push(`For ${blend.person || 'you'} · like ${blend.via}`);
+    }
     if (near) out.push(near.source === 'dataset' ? `Often with “${near.with}” · ${near.count} playlists` : `In the Deezer mix of “${near.with}”`);
     const MOMENTS = {'morning': 'For your morning', 'afternoon': 'For your afternoon', 'evening': 'For your evening',
       'late night': 'For a late night'};
@@ -633,7 +639,13 @@
   }
   function whySentence(p) {
     if (p.why) return p.why;
-    const r = p.reason || {}, parts = [], near = r.goes_with;
+    const r = p.reason || {}, parts = [], near = r.goes_with, blend = r.blend;
+    if (blend?.mode === 'bridge') {
+      const names = (blend.playlists || []).map((pl) => `“${pl.title}”`).join(', ');
+      parts.push(`It bridges ${blend.between.join(' and ')}: it's in ${blend.playlist_count} public playlist${blend.playlist_count === 1 ? '' : 's'} that already mix both tastes${names ? ` (${names})` : ''}.`);
+    } else if (blend?.mode === 'for') {
+      parts.push(`Picked for ${blend.person || 'you'}: Deezer relates this artist to ${blend.via}. Your tastes are far apart, so the picks take turns.`);
+    }
     if (near) parts.push(near.source === 'dataset'
       ? `It's often in the same playlists as “${near.with}” (${near.count} of the ${near.total} that contain it).`
       : `It's in Deezer's mix of “${near.with}”.`);

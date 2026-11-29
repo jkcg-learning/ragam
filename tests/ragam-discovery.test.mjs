@@ -240,3 +240,24 @@ test('the recap counts new and lesser-known artists met through Ragam', async (t
     await page.locator('#recap').screenshot({path: `${process.env.RAGAM_SCREENSHOT_DIR}/recap.png`});
   }
 });
+
+test('listening together shows bridge picks for both people and keeps the song', async (t) => {
+  const {page} = await openDiscovery(t, () => []);
+  let asked;
+  await page.route('**/recommendations/blend?*', (route) => {
+    asked = JSON.parse(new URL(route.request().url()).searchParams.get('people'));
+    route.fulfill({json: {mode: 'bridge', tracks: [{id: '102', title: 'Nascente', artist: {name: 'Céu', id: '2002'},
+      preview: '/preview/102.wav', genres: [], discovery: false, reason: {themes: [], blend: {mode: 'bridge',
+        between: ['Khruangbin', 'Radiohead'], people: ['Maya', null], playlists: [{title: 'Linhas de baixo'}], playlist_count: 2}}}]}});
+  });
+  const people = [{name: 'Maya', artists: ['Khruangbin']}, {name: null, artists: ['Radiohead']}];
+  await command(page, 'blend', 'duo', {people, listener_words: 'I am with Maya'});
+  const reply = await result(page, 'duo');
+  assert.deepEqual(reply.tracks.map((x) => x.title), ['Nascente']);
+  assert.deepEqual(asked, people);
+  await page.evaluate(() => window.voiceEvent('drained'));
+  await page.waitForFunction(() => document.body.classList.contains('mode-results'));
+  assert.match(await page.locator('#uTheme').textContent(), /Listening together · Maya & you/);
+  assert.match(await page.locator('#picks').textContent(), /For both of you · Khruangbin & Radiohead/);
+  assert.equal(await page.evaluate(() => window.ui.playerSnapshot().track.id), '101');
+});

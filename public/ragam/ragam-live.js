@@ -84,7 +84,8 @@
     return {id: String(t.id), title: t.title, artist: t.artist?.name || '', artistId: String(t.artist?.id || ''),
       genres: t.genres || [], cover: t.album?.cover || null, preview: t.preview || null,
       discovery: !!t.discovery, reason: t.reason || {themes: []},
-      source: t.reason?.goes_with?.source === 'trackmix' ? 'mix' : t.reason?.suggested_artist ? 'artist' : 'playlist'};
+      source: t.reason?.blend ? 'related' : t.reason?.goes_with?.source === 'trackmix' ? 'mix'
+        : t.reason?.suggested_artist ? 'artist' : 'playlist'};
   }
   function trackFields(t) {
     return {track_id: t.id && /^\d+$/.test(t.id) ? t.id : '', artist_id: t.artistId && /^\d+$/.test(t.artistId) ? t.artistId : '',
@@ -626,12 +627,33 @@
     return replacement || {ok: true, reflected: true};
   }
 
+  // Listening together: songs between two or three people's tastes (blend.py), shown as picks
+  // with their own "What I understood" card. The current song keeps playing.
+  async function listenTogether(command, current) {
+    const people = (Array.isArray(command.people) ? command.people : []).slice(0, 3);
+    const original = selection;
+    const ranking = api('/recommendations/blend?' + new URLSearchParams({people: JSON.stringify(people), limit: '6'}),
+      {signal: AbortSignal.timeout(12000)})
+      .then((data) => data.tracks.map(fromRecommendation).filter((pick) => pick.preview && !played.has(pick.id)));
+    const label = (person) => person.name || 'you';
+    const asked = {
+      resonance: {theme: 'Listening together · ' + people.map(label).join(' & '), listener_words: command.listener_words || ''},
+      preferences: {sentiment: 'neutral'},
+      search: {themes: [], artists: people.flatMap((person) => person.artists || [])},
+    };
+    const picks = await queueDiscovery({turn: asked, mood: null}, ranking, current);
+    if (selection !== original || !current()) return {ok: false, error: 'player_changed'};
+    if (picks.length) requestPicksReveal();
+    return {ok: Boolean(picks.length), tracks: picks.slice(0, 3).map(({id, title, artist}) => ({id, title, artist}))};
+  }
+
   async function musicCommand(command, current) {
     const {action, themes, track_id: trackId} = command;
     const state = ui.playerSnapshot();
     if (!current() || state.track?.id !== trackId) return {ok: false, error: 'player_changed'};
     if (action === 'next') return advance(themes, current);
     if (action === 'reflect') return reflect(command, current);
+    if (action === 'blend') return listenTogether(command, current);
     if (action === 'end') {
       clearTimeout(endAfterReply);
       endAfterReply = setTimeout(finishSessionByVoice, 8000);  // in case the goodbye never plays
