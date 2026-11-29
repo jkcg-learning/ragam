@@ -197,3 +197,15 @@ test('asking for suggestions opens the picks once Ragam has finished speaking', 
   assert.match(await page.locator('#picks').textContent(), /Quiet Harbour/);
   assert.equal(await page.evaluate(() => window.ui.playerSnapshot().track.id), '101');  // the song keeps playing
 });
+
+test('asking to end the session shows the recap after the goodbye and ends voice', async (t) => {
+  const {page} = await openDiscovery(t, () => [pick('102', 'Quiet Harbour', 'calm')]);
+  await command(page, 'end', 'bye');
+  assert.deepEqual(await result(page, 'bye'), {ok: true, ended: true});
+  await page.evaluate(() => window.voiceEvent('speaking'));
+  assert.equal(await page.locator('#recap').isVisible(), false);  // not while saying goodbye
+  await page.evaluate(() => window.voiceEvent('drained'));
+  await page.locator('#recap').waitFor();
+  assert.equal(await page.locator('#recapDownload').isVisible(), true);
+  assert.equal(await page.locator('#micBtn').getAttribute('aria-label') === 'End live voice', false);  // voice ended
+});

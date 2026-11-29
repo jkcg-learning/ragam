@@ -148,7 +148,7 @@ export function openVoice({csrf, lang, state, onEvent}) {
       },
       onUICommand({command, payload}) {
         if (command === 'ragam-music' && typeof payload?.id === 'string' &&
-            ['next', 'suggest', 'play', 'facts', 'reflect'].includes(payload.action) && Array.isArray(payload.themes)) {
+            ['next', 'suggest', 'play', 'facts', 'reflect', 'end'].includes(payload.action) && Array.isArray(payload.themes)) {
           emit('music-command', payload);
         }
       },

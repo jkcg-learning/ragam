@@ -171,6 +171,15 @@
     ui.setState('playing');
     ui.duckMusic(conversation ? VOICE_ON_LEVEL : false);
     revealRequestedPicks();
+    if (endAfterReply) finishSessionByVoice();
+  }
+
+  // "Can you end the session?": Ragam says goodbye, then the recap opens (as the End session button does).
+  let endAfterReply = null;
+  function finishSessionByVoice() {
+    clearTimeout(endAfterReply);
+    endAfterReply = null;
+    $('recapBtn').click();
   }
 
   // Picks the listener explicitly asked for ("give me a few more like this") open as cards once
@@ -198,6 +207,8 @@
 
   function voiceEvent(active, type, value) {
     if (active !== conversation) return;
+    // Breadcrumbs for debugging in the browser console: event names and times only, never words.
+    if (!['partial', 'reply'].includes(type)) console.info('[ragam voice]', new Date().toISOString().slice(11, 23), type);
     if (type === 'ready') {
       waitForSpeech();
     } else if (type === 'listening') {
@@ -218,9 +229,12 @@
         ui.setVoiceStatus('Still working…');
         turnTimeout = setTimeout(() => {
           if (active !== conversation) return;
-          stopVoice();
-          fail(new Error('live_voice_timeout'));
-        }, 14000);
+          // A turn that went nowhere (noise or music in the mic, a dropped transcript) must not hang up a
+          // healthy connection: go back to listening. Real drops arrive as 'disconnected' or 'error'.
+          console.info('[ragam voice] no reply for this turn, back to listening');
+          waitForSpeech();
+          ui.setVoiceStatus('I didn’t catch that. Say it again?');
+        }, 10000);
       }, 4000);
     } else if (type === 'partial') {
       if (value && ui.state === 'listening') ui.showUserWords(value + '…');
@@ -595,6 +609,11 @@
     if (!current() || state.track?.id !== trackId) return {ok: false, error: 'player_changed'};
     if (action === 'next') return advance(themes, current);
     if (action === 'reflect') return reflect(command, current);
+    if (action === 'end') {
+      clearTimeout(endAfterReply);
+      endAfterReply = setTimeout(finishSessionByVoice, 8000);  // in case the goodbye never plays
+      return {ok: true, ended: true};
+    }
     if (action === 'facts') {
       if (!/^\d+$/.test(trackId)) return {ok: false, error: 'catalog_failed'};
       try {
@@ -728,6 +747,16 @@
     ctx.fillText(r.stats.join('  ·  '), P, H - 110);
     return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
   }
+  function downloadCard(blob) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'ragam-recap.png';
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    ui.showToast({kind: 'silence', title: 'Card saved', body: 'ragam-recap.png is in your downloads.', action: '', ms: 4000});
+  }
+  const cardFailed = () => ui.showToast({kind: 'down', title: "Couldn't create the card", body: 'Try again.'});
+  // Share: the phone or PC share sheet when available, otherwise a download.
   $('recapShare').addEventListener('click', async () => {
     if (!lastRecap) return;
     try {
@@ -737,15 +766,15 @@
         await navigator.share({files: [file], title: 'What moves me · Ragam', text: `What moves me: “${lastRecap.topResonance}”`});
         return;
       }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = 'ragam-recap.png';
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      ui.showToast({kind: 'silence', title: 'Card saved', body: 'ragam-recap.png is in your downloads.', action: '', ms: 4000});
+      downloadCard(blob);
     } catch (error) {
-      if (error?.name !== 'AbortError') ui.showToast({kind: 'down', title: "Couldn't create the card", body: 'Try again.'});
+      if (error?.name !== 'AbortError') cardFailed();
     }
+  });
+  // Download: always saves the PNG locally, on PC and mobile.
+  $('recapDownload').addEventListener('click', async () => {
+    if (!lastRecap) return;
+    try { downloadCard(await drawRecapCard(lastRecap)); } catch { cardFailed(); }
   });
 
   // Save likes as a playlist on the signed-in Deezer account (Pipe GraphQL through /api/pipe).
