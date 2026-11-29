@@ -1,5 +1,7 @@
 # Ragam realtime voice
 
+From the Ragam repository root, `python3 scripts/up.py` starts this service with the Deezer app. The steps below run this package on its own.
+
 This is the standalone Pipecat backend for the Ragam Deezer hackathon project. It handles live voice, Gradium transcription and speech, conversation context, and native tools that connect voice to Ragam’s player. The separate Ragam Flask app owns the catalogue, recommendations, and listener profile.
 
 ## Local setup
@@ -7,7 +9,7 @@ This is the standalone Pipecat backend for the Ragam Deezer hackathon project. I
 Use Python 3.11 or later.
 
 ```sh
-# From the root of this repository
+# From this directory, to run the voice package alone
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 cp .env.example .env

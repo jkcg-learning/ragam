@@ -34,6 +34,8 @@ npm run build:voice
 npm run test:playground
 ```
 
+Humans start both with `python3 scripts/up.py` from the root. That first stops whatever is listening on port 3000 or 7861. Ctrl+C stops both processes it started. That script runs the two commands below.
+
 Deezer process: `.venv/bin/python backend-deezer/app.py`
 
 Voice process, still from the root so it reads the shared `.env`:

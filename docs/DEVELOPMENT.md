@@ -1,32 +1,23 @@
 # Development
 
-Human setup and the two terminals are in the README. This file is the command contract.
+Human setup is `python3 scripts/up.py` from the repository root. This file is the command contract.
 
-## Install
+## Install and run
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r backend-deezer/requirements.txt
-python3 -m venv backend-voice-service/.venv
-backend-voice-service/.venv/bin/python -m pip install -r backend-voice-service/requirements.txt
-npm ci && npm run build:voice
+python3 scripts/up.py
 ```
 
-Copy `.env.example` to `.env` at the repository root when a staff `.env` is not already there. The voice process reads that file only when its working directory is the root.
+That creates either venv when it is missing, installs its requirements, builds `dist/ragam-voice.js` when it is missing, stops whatever is listening on port 3000 or 7861, and starts both processes. Ctrl+C stops both. `python3 scripts/up.py --install` reinstalls. The voice process reads the root `.env` because its working directory stays the root.
 
-`npm run sdk:install` needs `JFROG_TOKEN` in the environment. The token is not written into the repo.
-
-## Run
-
-Terminal 1: `.venv/bin/python backend-deezer/app.py` then open `http://localhost:3000/ragam/`.
-
-Terminal 2, from the root:
+The same processes, started by hand:
 
 ```sh
+.venv/bin/python backend-deezer/app.py
 PYTHONPATH=backend-voice-service/src backend-voice-service/.venv/bin/python -m realtime_voice
 ```
 
-`Ctrl+C` stops the process in that terminal. Do not background one of them with `&` in the same shell.
+`npm run sdk:install` needs `JFROG_TOKEN` in the environment. The token is not written into the repo. Deezer-only setup notes are in `backend-deezer/README.md`.
 
 ## Online evaluation
 

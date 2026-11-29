@@ -5,24 +5,14 @@ description: Start the Deezer process and the voice process from this repository
 
 # Run Ragam locally
 
-Run both commands from the repository root, in two terminals. `Ctrl+C` stops only the foreground process. Do not join them with `&`.
-
-## Deezer process and pages
+From the repository root:
 
 ```sh
-.venv/bin/python backend-deezer/app.py
+python3 scripts/up.py
 ```
 
-Open `http://localhost:3000/ragam/`. The `Host` header must be `localhost:3000`. If port 3000 is taken, stop that process. Do not switch the port.
+That installs a missing venv or voice bundle, stops whatever is listening on port 3000 or 7861, then starts the Deezer process and the voice process. Ctrl+C stops both. Open `http://localhost:3000/ragam/`. The `Host` header must be `localhost:3000`. Do not switch the port.
 
-## Voice process
+The root `.env` needs `RAGAM_LIVE_VOICE=1`, a `VOICE_SERVICE_TOKEN` of at least 16 characters, `GRADIUM_API_KEY`, `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL`. The script refuses to start when one of those is empty, and it does not print the values.
 
-Requires `backend-voice-service/.venv` and the root `.env` (`RAGAM_LIVE_VOICE=1`, `VOICE_SERVICE_TOKEN` of at least 16 characters, `GRADIUM_API_KEY`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`).
-
-```sh
-PYTHONPATH=backend-voice-service/src backend-voice-service/.venv/bin/python -m realtime_voice
-```
-
-Health: `curl -s http://127.0.0.1:7861/health`. `ready` is true only when those settings are present. A missing root `.env` means the working directory was not the repository root.
-
-The browser bundle must exist: `npm run build:voice` writes `dist/ragam-voice.js`. Without it, `/ragam/ragam-voice.js` returns 404 and music still plays.
+Health after startup is `llmReady`, `voiceReady`, and `liveVoice` on `GET /api/session` with `Host: localhost:3000`, and `ready` true on `http://127.0.0.1:7861/health`. Do not print the session body. It contains the CSRF token.
