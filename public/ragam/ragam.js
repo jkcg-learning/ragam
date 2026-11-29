@@ -415,7 +415,6 @@
       this.node.addEventListener('timeupdate', () => { if (this.owner === 'hero') this.progress(this.node.currentTime, this.node.duration || 30); });
       this.node.addEventListener('ended', () => { this.setPaused(true); emit('previewEnded', this.previewTrack); });
       $('npPlay').addEventListener('click', () => this.toggleHero());
-      $('npReplay').addEventListener('click', () => this.replay());
       $('npLike').addEventListener('click', () => { if (currentTrack) emit('heroLike', currentTrack); });
       $('npDislike').addEventListener('click', () => { if (currentTrack) emit('heroDislike', currentTrack); });
     },
@@ -427,7 +426,6 @@
       body.classList.toggle('is-paused', p);
       const ended = p && this.node.ended;
       $('npPlay').setAttribute('aria-label', ended ? 'Replay preview' : p ? 'Play preview' : 'Pause preview');
-      $('npReplay').hidden = !ended;
       if (p && state === 'playing') { /* stay in playing: the companion is still ready */ }
     },
     playHero(track) {
@@ -571,7 +569,6 @@
       }
     }
     audio.setPaused(true);
-    if (previous.playback === 'ended') $('npReplay').hidden = false;
     return false;
   }
 
@@ -618,6 +615,11 @@
   /* ====================================================================== */
   let picks = [];
 
+  function sameLabel(a, b) {
+    const clean = (value) => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    return clean(a) === clean(b);
+  }
+
   function reasonChips(p) {
     const out = [], r = p.reason || {}, near = r.goes_with, blend = r.blend;
     if (r.sounds_like) out.push(`Sounds like ${r.sounds_like}`);
@@ -633,8 +635,12 @@
       'late night': 'For a late night'};
     (r.themes || []).forEach((t) => {
       if (MOMENTS[t.theme]) { out.push(MOMENTS[t.theme]); return; }
-      const n = (t.playlists || []).length;
-      out.push(n === 1 ? `“${t.theme}” · ${t.playlists[0].title}` : `“${t.theme}” · ${n} playlists`);
+      const matches = (t.playlists || []).filter((playlist) =>
+        typeof playlist?.title === 'string' && playlist.title.trim());
+      if (!matches.length) return;
+      const evidence = matches.filter((playlist) => !sameLabel(playlist.title, t.theme));
+      out.push(evidence.length > 1 ? `Matches “${t.theme}” · ${evidence.length} playlists`
+        : evidence.length === 1 ? `Matches “${t.theme}” · ${evidence[0].title}` : `Matches “${t.theme}”`);
     });
     if (r.suggested_artist) out.push('Mentioned in the conversation');
     return out.slice(0, 2);
@@ -654,14 +660,17 @@
     if (near) parts.push(near.source === 'dataset'
       ? `It's often in the same playlists as “${near.with}” (${near.count} of the ${near.total} that contain it).`
       : `It's in Deezer's mix of “${near.with}”.`);
-    const t = (r.themes || [])[0];
+    const t = (r.themes || []).find((theme) => (theme.playlists || []).some((playlist) =>
+      typeof playlist?.title === 'string' && playlist.title.trim()));
     if (t) {
-      const pl = t.playlists || [];
-      const first = pl[0] ? `“${pl[0].title}”` : 'playlists';
-      parts.push(pl.length > 1 ? `It's on ${first} and ${pl.length - 1} more playlist${pl.length > 2 ? 's' : ''} about ${t.theme}.` : `It's on ${first}, a playlist about ${t.theme}.`);
+      const evidence = (t.playlists || []).filter((playlist) =>
+        typeof playlist?.title === 'string' && playlist.title.trim() && !sameLabel(playlist.title, t.theme));
+      parts.push(evidence.length > 1 ? `Deezer found it in ${evidence.length} playlists when looking for “${t.theme}”.`
+        : evidence.length === 1 ? `Deezer found it in “${evidence[0].title}” when looking for “${t.theme}”.`
+          : `It came up in Deezer’s playlist search for “${t.theme}”.`);
     }
     if (r.suggested_artist) parts.push(`You mentioned ${r.suggested_artist} while we talked.`);
-    if (p.discovery) parts.push("And it's a genre you haven't explored here yet.");
+    if (p.discovery) parts.push("It's a different genre from the track that seeded these picks.");
     return parts.join(' ') || 'It shares what you described.';
   }
 
@@ -674,7 +683,7 @@
 
     const b = el('div', 'pick-body');
     const tr = el('div', 'pick-title-row'); tr.append(el('span', 'pick-title', p.title));
-    if (p.discovery) tr.append(el('span', 'disc', 'DISCOVERY'));
+    if (p.discovery) tr.append(el('span', 'disc', 'GENRE SHIFT'));
     const meta = el('div', 'pick-meta', [p.artist, (p.genres || []).join(' · ')].filter(Boolean).join(' · '));
     const reason = el('div', 'reason'); reasonChips(p).forEach((c) => reason.append(el('span', 'chip', c)));
     const why = el('p', 'pick-why', whySentence(p)); why.hidden = true; why.id = `why-${i}`;
@@ -842,7 +851,7 @@
     const tx = el('div', 'tx'); tx.append(el('div', 'tt', o.title || 'Something went wrong')); if (o.body) tx.append(el('div', 'tb', o.body));
     t.append(ic, tx);
     const close = () => { t.classList.add('leaving'); setTimeout(() => t.remove(), 320); };
-    if (o.action) { const b = el('button', 'tbtn', o.action); b.type = 'button'; b.addEventListener('click', () => { close(); (o.onAction || (() => toggleMic()))(); }); t.append(b); }
+    if (o.action) { const b = el('button', 'tbtn', o.action); b.type = 'button'; if (o.actionLabel) b.setAttribute('aria-label', o.actionLabel); b.addEventListener('click', () => { close(); (o.onAction || (() => toggleMic()))(); }); t.append(b); }
     const x = el('button', 'tbtn'); x.type = 'button'; x.setAttribute('aria-label', 'Dismiss'); x.append(svgIcon(ICON.x)); x.addEventListener('click', close); t.append(x);
     $('toast').append(t);
     setTimeout(close, o.ms || 7000);

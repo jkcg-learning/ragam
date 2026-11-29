@@ -297,15 +297,16 @@ body.mode-results .results { display: flex; }
 .recap-artists { margin-top: 8px; font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Toasts ---------- */
-.toasts { position: fixed; z-index: 60; right: 48px; bottom: 40px; display: flex; flex-direction: column; gap: 14px; pointer-events: none; }
-.toast { pointer-events: auto; display: flex; align-items: center; gap: 16px; width: min(600px, calc(100vw - 32px)); padding: 16px 16px 16px 20px; border-radius: 22px; background: #1f1a2a; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 24px 60px rgba(0,0,0,.5); animation: toastIn .45s var(--ease); }
+.toasts { position: fixed; z-index: 60; right: 32px; bottom: 28px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+.toast { pointer-events: auto; display: flex; align-items: center; gap: 12px; width: min(480px, calc(100vw - 32px)); padding: 14px; border-radius: 18px; background: #1f1a2a; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 24px 60px rgba(0,0,0,.5); animation: toastIn .45s var(--ease); }
 .toast.leaving { animation: toastOut .3s var(--ease) forwards; }
-.toast .tic { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; flex: none; background: rgba(255,255,255,.1); }
+.toast .tic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none; background: rgba(255,255,255,.1); }
 .toast.mic .tic { background: rgba(255,120,110,.18); color: var(--coral); }
 .toast.silence .tic { background: rgba(255,196,92,.16); color: var(--amber); }
-.toast .tt { font-size: 18px; font-weight: 800; } .toast .tb { font-size: 15px; font-weight: 600; color: var(--dim); }
-.toast .tx { flex: 1; }
-.toast .tbtn { height: 44px; padding: 0 18px; border-radius: 999px; border: 0; background: rgba(255,255,255,.12); font-size: 15px; font-weight: 800; white-space: nowrap; }
+.toast .tt { font-size: 16px; font-weight: 800; line-height: 1.25; } .toast .tb { margin-top: 3px; font-size: 14px; line-height: 1.35; font-weight: 600; color: var(--dim); }
+.toast .tx { flex: 1; min-width: 0; }
+.toast .tbtn { height: 40px; padding: 0 14px; border-radius: 999px; border: 0; background: rgba(255,255,255,.12); font-size: 14px; font-weight: 800; white-space: nowrap; flex: none; }
+.toast .tbtn[aria-label="Dismiss"] { width: 40px; padding: 0; display: grid; place-items: center; }
 
 /* ---------- Motion ---------- */
 @keyframes breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.015); } }
@@ -365,7 +366,13 @@ body.mode-results .results { display: flex; }
   .profile { padding: 24px 20px; }
   .recap { flex-direction: column; gap: 24px; overflow: auto; justify-content: flex-start; }
   .recap-card { width: 100%; height: auto; min-height: 620px; }
-  .toasts { left: 16px; right: 16px; bottom: 16px; }
+  .toasts { left: 12px; right: 12px; bottom: 12px; }
+  .toast { gap: 10px; padding: 12px; border-radius: 16px; }
+  .toast .tic { width: 36px; height: 36px; }
+  .toast .tt { font-size: 15px; }
+  .toast .tb { font-size: 13px; }
+  .toast .tbtn { height: 36px; padding: 0 12px; font-size: 13px; }
+  .toast .tbtn[aria-label="Dismiss"] { width: 36px; }
 }
 
 /* ---------- Fit any window: scroll when content is taller, compact on short screens ---------- */

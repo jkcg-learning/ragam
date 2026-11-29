@@ -533,7 +533,7 @@
     if (isPlaying(track)) ui.setVerdict('like');
     const saved = await setLoved(track, true);
     confirmToast(`Liked “${track.title}”`, saved ? 'Saved to your Loved Tracks on Deezer.' : 'Ragam will remember it.',
-      saved ? {action: 'Remove from Deezer', onAction: () => unlike(track), ms: 5000} : {});
+      saved ? {action: 'Undo', actionLabel: 'Remove from Deezer Loved Tracks', onAction: () => unlike(track), ms: 5000} : {});
   }
   async function unlike(track) {
     const index = liked.findIndex((p) => p.id === track.id);
