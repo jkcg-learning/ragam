@@ -170,6 +170,30 @@
     ui.attachAnalyser(null);
     ui.setState('playing');
     ui.duckMusic(conversation ? VOICE_ON_LEVEL : false);
+    revealRequestedPicks();
+  }
+
+  // Picks the listener explicitly asked for ("give me a few more like this") open as cards once
+  // Ragam has finished saying them. Other discovery updates stay in place, without a screen jump.
+  let pendingReveal = null;  // {selection, timer}
+  function requestPicksReveal() {
+    clearTimeout(pendingReveal?.timer);
+    pendingReveal = {selection, timer: setTimeout(revealRequestedPicks, 6000)};
+  }
+  function cancelPicksReveal() {
+    clearTimeout(pendingReveal?.timer);
+    pendingReveal = null;
+  }
+  // The listener already chose a view themselves: never pull them back to the picks.
+  for (const id of ['seePicks', 'backToListening']) $(id)?.addEventListener('click', cancelPicksReveal);
+  function revealRequestedPicks() {
+    const reveal = pendingReveal;
+    if (!reveal) return;
+    pendingReveal = null;
+    clearTimeout(reveal.timer);
+    if (reveal.selection !== selection || !discovery?.picks?.length) return;  // the listener moved on
+    if (['listening', 'thinking', 'speaking'].includes(ui.state)) { requestPicksReveal(); return; }
+    ui.renderPicks(discovery.picks, true);
   }
 
   function voiceEvent(active, type, value) {
@@ -605,6 +629,7 @@
     };
     const picks = await queueDiscovery({turn: asked, mood: null}, ranking, current);
     if (selection !== original || !current()) return {ok: false, error: 'player_changed'};
+    if (picks.length) requestPicksReveal();
     return {ok: Boolean(picks.length), tracks: picks.slice(0, 3).map(({id, title, artist}) => ({id, title, artist}))};
   }
 

@@ -185,3 +185,15 @@ async function expectRequested(page, history, theme) {
     await page.waitForRequest((request) => new URL(request.url()).searchParams.get('themes') === theme);
   }
 }
+
+test('asking for suggestions opens the picks once Ragam has finished speaking', async (t) => {
+  const {page} = await openDiscovery(t, () => [pick('102', 'Quiet Harbour', 'calm'), pick('103', 'Slow Tide', 'calm')]);
+  await command(page, 'suggest', 'more', {themes: ['calm']});
+  assert.equal((await result(page, 'more')).ok, true);
+  await page.evaluate(() => window.voiceEvent('speaking'));
+  assert.equal(await page.evaluate(() => document.body.classList.contains('mode-results')), false);  // not while speaking
+  await page.evaluate(() => window.voiceEvent('drained'));
+  await page.waitForFunction(() => document.body.classList.contains('mode-results'));
+  assert.match(await page.locator('#picks').textContent(), /Quiet Harbour/);
+  assert.equal(await page.evaluate(() => window.ui.playerSnapshot().track.id), '101');  // the song keeps playing
+});
