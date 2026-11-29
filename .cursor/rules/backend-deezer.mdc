@@ -1,0 +1,15 @@
+---
+description: Deezer Flask process boundaries
+globs: backend-deezer/**/*.py
+alwaysApply: false
+---
+
+# Deezer backend
+
+Keep OAuth, Pipe, sessions, and recommendations in this directory. Do not import `realtime_voice`.
+
+The server listens on `127.0.0.1:3000` and rejects a `Host` other than `localhost:3000` unless a tunnel is configured. The callback URL is `http://localhost:3000/callback`. Do not log that query, cookies, or `Authorization`.
+
+Pages are read from `frontend-webapp/` at the repository root, not from this directory. `.env` is the root file, one parent up from `app.py`.
+
+`OTEL_EXPORTER_OTLP_ENDPOINT` is optional. Spans must not record prompts, tokens, or cookies.

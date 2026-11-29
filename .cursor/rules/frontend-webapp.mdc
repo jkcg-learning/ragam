@@ -1,0 +1,11 @@
+---
+description: Browser pages stay free of server secrets
+globs: frontend-webapp/**/*.{js,mjs,html}
+alwaysApply: false
+---
+
+# Web app
+
+Pages are served by the Deezer process on `http://localhost:3000`. Requests stay same-origin (`/api/session`, `/login`, `/catalog/search`, `/recommendations`, `/api/voice/webrtc`).
+
+Do not put `DEEZER_CLIENT_ID` secrets, `VOICE_SERVICE_TOKEN`, Gradium keys, LLM keys, or `JFROG_TOKEN` in this directory. The voice bundle is built from `scripts/ragam-voice.mjs` into `dist/ragam-voice.js`.

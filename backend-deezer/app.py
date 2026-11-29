@@ -23,6 +23,7 @@ from media import fetch_media, valid_media
 from recommend import recommend, themes_from_text
 import voice
 from flask import Response, Flask, g, jsonify, redirect, request, send_file
+from telemetry import install as install_telemetry, model_span
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
 ORIGIN = 'http://localhost:3000'
@@ -109,8 +110,9 @@ def llm_transport(url, payload, headers):
                   headers={'Content-Type': 'application/json', 'Accept': 'application/json',
                            'User-Agent': 'ragam-chat/1.1', **headers})
     try:
-        with build_opener(NoRedirect()).open(req, timeout=20) as response:
-            return response.status, response.read(MAX_RESPONSE + 1)
+        with model_span():
+            with build_opener(NoRedirect()).open(req, timeout=20) as response:
+                return response.status, response.read(MAX_RESPONSE + 1)
     except HTTPError as exc:
         exc.close()
         raise UpstreamError() from None
@@ -315,6 +317,8 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     public_host = public_parts.netloc if public_origin else None
     app = Flask(__name__, static_folder=None)
     app.config['MAX_CONTENT_LENGTH'] = 65536
+    # Tests pass an explicit config and must not export to a developer endpoint.
+    install_telemetry(app, '' if config is not None else os.environ.get('OTEL_EXPORTER_OTLP_ENDPOINT', ''))
     sessions = {}
     guard = threading.RLock()
     sdk = root / 'node_modules/@deezer/sdk-player/build/umd/index.js'

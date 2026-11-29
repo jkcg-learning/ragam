@@ -1,0 +1,11 @@
+# Coding-agent sandbox for this multi-process repo.
+# Mounts the workspace only. Does not mount host SSH keys, cloud credential
+# files, or any path outside this directory.
+services:
+  workspace:
+    image: python:3.12-slim
+    working_dir: /workspace
+    command: ["sleep", "infinity"]
+    init: true
+    volumes:
+      - .:/workspace

@@ -33,7 +33,28 @@ Cliquez sur la connexion Deezer, autorisez votre application, puis lancez une re
 
 ### Voix en direct dans Ragam
 
-Pour [Ragam](http://localhost:3000/ragam/), installez le client WebRTC et construisez le module navigateur avec `npm ci && npm run build:voice` avant d'installer le SDK Deezer facultatif. Activez `RAGAM_LIVE_VOICE=1` et définissez un `VOICE_SERVICE_TOKEN` dédié (16 caractères minimum) dans `.env`. Démarrez le [service Pipecat](https://github.com/prateek-hobby/deezer-hackathon) sur `127.0.0.1:7861` dans son environnement Python avec le même jeton. Les identifiants Gradium et LLM de cette conversation appartiennent au service Pipecat.
+Pour [Ragam](http://localhost:3000/ragam/), installez le client WebRTC et construisez le module navigateur avec `npm ci && npm run build:voice` avant d'installer le SDK Deezer facultatif. Activez `RAGAM_LIVE_VOICE=1` et définissez un `VOICE_SERVICE_TOKEN` dédié (16 caractères minimum) dans le `.env` à la racine. Le même fichier sert au backend Deezer et au service vocal. Les identifiants Gradium et LLM de cette conversation appartiennent au service Pipecat.
+
+Lancez les deux processus depuis la racine du dépôt, chacun dans son terminal. `Ctrl+C` arrête alors le processus de ce terminal. Une seule ligne avec `&` ne le fait pas : elle laisse le backend Deezer en arrière-plan.
+
+Une fois, pour le service vocal :
+
+```sh
+python3 -m venv backend-voice-service/.venv
+backend-voice-service/.venv/bin/python -m pip install -r backend-voice-service/requirements.txt
+```
+
+Terminal 1, API Deezer et pages sur le port 3000 :
+
+```sh
+.venv/bin/python backend-deezer/app.py
+```
+
+Terminal 2, voix sur `127.0.0.1:7861`. Le répertoire courant doit rester la racine, pour que le service lise le `.env` partagé :
+
+```sh
+PYTHONPATH=backend-voice-service/src backend-voice-service/.venv/bin/python -m realtime_voice
+```
 
 Connectez-vous à Deezer, choisissez un morceau et cliquez sur le micro. Le micro reste ouvert pendant les changements de morceau. Cliquez sur **End voice** ou appuyez sur Échap pour le fermer. Le morceau reste en lecture à volume réduit pendant la conversation, puis retrouve son volume après la réponse. En cas de panne du service vocal, la lecture reste disponible. Les anciens parcours de test vocal sont accessibles séparément.
 

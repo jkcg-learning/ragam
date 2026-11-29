@@ -1,0 +1,13 @@
+---
+description: Pipecat voice process boundaries
+globs: backend-voice-service/**/*.py
+alwaysApply: false
+---
+
+# Voice service
+
+This process listens on `127.0.0.1:7861` and does not import the Flask app. Signaling is only `/internal/webrtc`, checked with `Authorization: Bearer` and `X-Ragam-Owner`.
+
+`VOICE_SERVICE_TOKEN` matches the root `.env` and is not a Gradium key or an LLM key. Run the module from the repository root so `Path.cwd() / ".env"` is that file:
+
+`PYTHONPATH=backend-voice-service/src backend-voice-service/.venv/bin/python -m realtime_voice`
