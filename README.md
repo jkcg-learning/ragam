@@ -1,13 +1,13 @@
 # Unaite × Deezer — starter Python
 
-Une application locale pour démarrer votre prototype : connexion Deezer avec OAuth et PKCE, requêtes GraphQL via Pipe et lecteur audio facultatif. Python 3.10 ou plus récent suffit pour le serveur. Node.js 22.18 ou plus récent et npm servent à construire le client vocal et à installer le Player SDK facultatif.
+Une application locale pour démarrer votre prototype : connexion Deezer avec OAuth et PKCE, requêtes GraphQL via Pipe et lecteur audio facultatif. Python 3.12 est recommandé (l’application seule exige 3.10 ou plus récent; le service vocal Pipecat exige 3.11 ou plus récent). Node.js 22.18 ou plus récent et npm servent à construire le client vocal et à installer le Player SDK facultatif.
 
 ## Démarrer
 
 Récupérez vos identifiants dans [Mes accès équipe](https://unaite.deezer.events/redeem) avec le code privé remis par le staff. Vous pouvez télécharger un `.env` prêt à placer à la racine du kit ; dans ce cas, ignorez la commande `cp` ci-dessous pour ne pas l’écraser.
 
 ```sh
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 cp .env.example .env
@@ -33,7 +33,18 @@ Cliquez sur la connexion Deezer, autorisez votre application, puis lancez une re
 
 ### Voix en direct dans Ragam
 
-Pour [Ragam](http://localhost:3000/ragam/), installez le client WebRTC et construisez le module navigateur avec `npm ci && npm run build:voice` avant d'installer le SDK Deezer facultatif. Activez `RAGAM_LIVE_VOICE=1` et définissez un `VOICE_SERVICE_TOKEN` dédié (16 caractères minimum) dans `.env`. Démarrez le [service Pipecat](https://github.com/prateek-hobby/deezer-hackathon) sur `127.0.0.1:7861` dans son environnement Python avec le même jeton. Les identifiants Gradium et LLM de cette conversation appartiennent au service Pipecat.
+Pour [Ragam](http://localhost:3000/ragam/), construisez le client WebRTC avec `npm ci && npm run build:voice`. Dans un second terminal, récupérez le [service Pipecat](https://github.com/prateek-hobby/deezer-hackathon-server/tree/mynamesjev) et installez-le avec Python 3.12 :
+
+```sh
+git clone --branch mynamesjev https://github.com/prateek-hobby/deezer-hackathon-server.git
+cd deezer-hackathon-server
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+cp .env.example .env
+PYTHONPATH=src .venv/bin/python -m realtime_voice
+```
+
+Activez `RAGAM_LIVE_VOICE=1` dans le fichier `.env` de Ragam et définissez le même `VOICE_SERVICE_TOKEN` (16 caractères minimum) dans les deux fichiers `.env`. Le fichier `.env` du service contient aussi les clés Gradium et du fournisseur LLM compatible avec l’API OpenAI. Le SDK Deezer Player, facultatif, demande un jeton JFrog distinct ; il n’est pas nécessaire pour la découverte basée sur des extraits.
 
 Connectez-vous à Deezer, choisissez un morceau et cliquez sur le micro. Le micro reste ouvert pendant les changements de morceau. Cliquez sur **End voice** ou appuyez sur Échap pour le fermer. Le morceau reste en lecture à volume réduit pendant la conversation, puis retrouve son volume après la réponse. En cas de panne du service vocal, la lecture reste disponible. Les anciens parcours de test vocal sont accessibles séparément.
 
