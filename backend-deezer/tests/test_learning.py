@@ -13,7 +13,7 @@ class LearningTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        (self.root / 'public').mkdir()
+        (self.root / 'frontend-webapp').mkdir()
         self.app = self.make_app()
         self.client = self.app.test_client()
         session = self.client.get('/api/session', base_url=ORIGIN).get_json()
@@ -150,7 +150,7 @@ class LearningRecommendationTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        (self.root / 'public').mkdir()
+        (self.root / 'frontend-webapp').mkdir()
         self.client, self.csrf = self.start()
 
     def start(self):

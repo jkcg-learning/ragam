@@ -23,8 +23,8 @@ class SampleTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        (self.root / 'public').mkdir()
-        (self.root / 'public/index.html').write_text('hello')
+        (self.root / 'frontend-webapp').mkdir()
+        (self.root / 'frontend-webapp/index.html').write_text('hello')
         (self.root / '.env').write_text('SECRET=private')
         self.app = create_app({'DEEZER_CLIENT_ID': 'test-client', 'DEEZER_APP_ID': 'test-app'},
                               transport=self.transport, media_transport=self.media_transport, now=lambda: self.now, root=self.root)
@@ -67,7 +67,7 @@ class SampleTests(unittest.TestCase):
 
     def test_playground_assets_are_reachable_without_exposing_private_files(self):
         for name in ['playground.html', 'playground.mjs', 'playground.css']:
-            (self.root / 'public' / name).write_text('playground test fixture')
+            (self.root / 'frontend-webapp' / name).write_text('playground test fixture')
         for path in ['/playground', '/playground.mjs', '/playground.css']:
             response = self.client.get(path, base_url=ORIGIN)
             self.assertEqual(response.status_code, 200, path)
@@ -234,7 +234,7 @@ class SampleTests(unittest.TestCase):
     def test_static_allowlist_logout_and_no_cors(self):
         with self.get('/') as response:
             self.assertEqual(response.data, b'hello')
-        for path in ('/.env', '/app.py', '/node_modules/x', '/public/../.env'):
+        for path in ('/.env', '/app.py', '/node_modules/x', '/frontend-webapp/../.env'):
             self.assertEqual(self.get(path).status_code, 404)
         self.assertNotIn('Access-Control-Allow-Origin', self.get('/api/session').headers)
         self.login()

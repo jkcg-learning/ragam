@@ -9,7 +9,7 @@ Récupérez vos identifiants dans [Mes accès équipe](https://unaite.deezer.eve
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r backend-deezer/requirements.txt
 cp .env.example .env
 ```
 
@@ -24,12 +24,12 @@ http://localhost:3000/callback
 ```
 
 ```sh
-python app.py
+python backend-deezer/app.py
 ```
 
 Ouvrez [http://localhost:3000](http://localhost:3000). Le nom `localhost` et le port `3000` sont obligatoires. Ne lancez pas le starter TypeScript sur le même port en même temps.
 
-Cliquez sur la connexion Deezer, autorisez votre application, puis lancez une recherche dans l'interface. Pour adapter les requêtes GraphQL, modifiez `public/app.js`. Les droits du compte et les autorisations accordées à l'application déterminent les données et la lecture disponibles.
+Cliquez sur la connexion Deezer, autorisez votre application, puis lancez une recherche dans l'interface. Pour adapter les requêtes GraphQL, modifiez `frontend-webapp/app.js`. Les droits du compte et les autorisations accordées à l'application déterminent les données et la lecture disponibles.
 
 ### Voix en direct dans Ragam
 
@@ -52,8 +52,11 @@ Renseignez les identifiants Deezer dans `.env` et gardez le jeton JFrog dans l'e
 ## Adapter le prototype
 
 - `app.py` : session, OAuth, renouvellement des jetons et proxy Pipe.
-- `public/app.js` : interactions de l'interface et lecteur.
-- `public/index.html` et `public/styles.css` : présentation.
+- `frontend-webapp/app.js` : interactions de l'interface et lecteur.
+- `frontend-webapp/index.html` et `frontend-webapp/styles.css` : présentation.
+- `backend-deezer/` : API Deezer sur le port 3000.
+- `backend-voice-service/` : service vocal Pipecat sur le port 7861.
+- `frontend-webapp/` : pages servies par le backend Deezer, dont Ragam sur `/ragam/`.
 - `tests/test_app.py` : tests d'intégration avec réponses Deezer simulées.
 
 Le navigateur appelle `POST /api/pipe` avec un objet `{ "query": "…", "variables": {} }`. Le serveur transmet la requête uniquement à `https://pipe.deezer.com/api`, avec le jeton de la session. Les erreurs GraphQL d'une réponse HTTP réussie sont conservées pour aider au développement ; les erreurs de transport sont remplacées par un identifiant fixe.

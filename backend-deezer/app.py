@@ -264,7 +264,7 @@ class Session:
 def create_app(config=None, *, transport=upstream_transport, media_transport=fetch_media,
                llm_transport=llm_transport, now=time.time, root=None,
                catalog=None, transcribe=voice.gradium_transcribe, speak=voice.gradium_speak, cooc_index=None):
-    root = Path(root) if root is not None else Path(__file__).resolve().parent
+    root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
     # Co-occurrence of the track playing (cooc.py). A real run loads data/cooc/ if it was built;
     # tests pass their own index so they never depend on the data on one machine.
     if cooc_index is None and config is None:
@@ -471,39 +471,39 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
 
     @app.get('/')
     def index():
-        return send_file(root / 'public/index.html')
+        return send_file(root / 'frontend-webapp/index.html')
 
     @app.get('/playground')
     def playground():
-        return send_file(root / 'public/playground.html')
+        return send_file(root / 'frontend-webapp/playground.html')
 
     @app.get('/playground.mjs')
     def playground_js():
-        return send_file(root / 'public/playground.mjs', mimetype='text/javascript')
+        return send_file(root / 'frontend-webapp/playground.mjs', mimetype='text/javascript')
 
     @app.get('/playground.css')
     def playground_css():
-        return send_file(root / 'public/playground.css', mimetype='text/css')
+        return send_file(root / 'frontend-webapp/playground.css', mimetype='text/css')
 
     @app.get('/app.js')
     def javascript():
-        return send_file(root / 'public/app.js', mimetype='text/javascript')
+        return send_file(root / 'frontend-webapp/app.js', mimetype='text/javascript')
 
     @app.get('/styles.css')
     def styles():
-        return send_file(root / 'public/styles.css', mimetype='text/css')
+        return send_file(root / 'frontend-webapp/styles.css', mimetype='text/css')
 
     @app.get('/companion')
     def companion():
-        return send_file(root / 'public/companion.html')
+        return send_file(root / 'frontend-webapp/companion.html')
 
     @app.get('/companion.js')
     def companion_js():
-        return send_file(root / 'public/companion.js', mimetype='text/javascript')
+        return send_file(root / 'frontend-webapp/companion.js', mimetype='text/javascript')
 
     @app.get('/companion.css')
     def companion_css():
-        return send_file(root / 'public/companion.css', mimetype='text/css')
+        return send_file(root / 'frontend-webapp/companion.css', mimetype='text/css')
 
     @app.get('/ragam')
     def ragam_redirect():
@@ -511,15 +511,15 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
 
     @app.get('/ragam/')
     def ragam():
-        return send_file(root / 'public/ragam/index.html')
+        return send_file(root / 'frontend-webapp/ragam/index.html')
 
     @app.get('/ragam/ragam.js')
     def ragam_js():
-        return send_file(root / 'public/ragam/ragam.js', mimetype='text/javascript')
+        return send_file(root / 'frontend-webapp/ragam/ragam.js', mimetype='text/javascript')
 
     @app.get('/ragam/ragam-live.js')
     def ragam_live_js():
-        return send_file(root / 'public/ragam/ragam-live.js', mimetype='text/javascript')
+        return send_file(root / 'frontend-webapp/ragam/ragam-live.js', mimetype='text/javascript')
 
     @app.get('/ragam/ragam-voice.js')
     def ragam_voice():
@@ -530,30 +530,30 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
 
     @app.get('/ragam/deezer-heart.svg')
     def ragam_heart():
-        return send_file(root / 'public/ragam/deezer-heart.svg', mimetype='image/svg+xml')
+        return send_file(root / 'frontend-webapp/ragam/deezer-heart.svg', mimetype='image/svg+xml')
 
     @app.get('/ragam/ragam.css')
     def ragam_css():
-        return send_file(root / 'public/ragam/ragam.css', mimetype='text/css')
+        return send_file(root / 'frontend-webapp/ragam/ragam.css', mimetype='text/css')
 
     @app.get('/ragam/fonts/Figtree-Variable.woff2')
     def ragam_font():
-        font = root / 'public/ragam/fonts/Figtree-Variable.woff2'
+        font = root / 'frontend-webapp/ragam/fonts/Figtree-Variable.woff2'
         if not font.is_file():
             return error('not_found', 404)
         return send_file(font, mimetype='font/woff2')
 
     @app.get('/voice-lab')
     def voice_lab():
-        return send_file(root / 'public/voice-lab.html')
+        return send_file(root / 'frontend-webapp/voice-lab.html')
 
     @app.get('/voice-lab.js')
     def voice_lab_js():
-        return send_file(root / 'public/voice-lab.js', mimetype='text/javascript')
+        return send_file(root / 'frontend-webapp/voice-lab.js', mimetype='text/javascript')
 
     @app.get('/wav.js')
     def wav_js():
-        return send_file(root / 'public/wav.js', mimetype='text/javascript')
+        return send_file(root / 'frontend-webapp/wav.js', mimetype='text/javascript')
 
     @app.get('/sdk-player.js')
     def player_sdk():
@@ -841,7 +841,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
 
 
 if __name__ == '__main__':
-    load_env(Path(__file__).resolve().parent / '.env')
+    load_env(Path(__file__).resolve().parents[1] / '.env')
     # Werkzeug access logs include the OAuth callback query; never log it.
     logging.getLogger('werkzeug').disabled = True
     create_app().run(host='127.0.0.1', port=3000, debug=False, use_reloader=False, threaded=True, load_dotenv=False)

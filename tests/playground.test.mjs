@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { requestPayload, executeQuery } from '../public/playground.mjs';
+import { requestPayload, executeQuery } from '../frontend-webapp/playground.mjs';
 test('playground rejects empty query, invalid or non-object variables and oversized requests',()=>{
  for(const [query,vars] of [['','{}'],['query { me { user { id } } }','oops'],['query { x }','[]'],['query { x }','null'],['query { x }','1'],['x'.repeat(70000),'{}']])assert.throws(()=>requestPayload(query,vars));
  assert.deepEqual(requestPayload('query Search($q: String!) { search(query:$q) { __typename } }','{"q":"Daft Punk"}'),{query:'query Search($q: String!) { search(query:$q) { __typename } }',variables:{q:'Daft Punk'}});
@@ -23,7 +23,7 @@ test('editor blocks overlapping execution, snapshots inputs and discards cleared
  globalThis.fetch=async(url,options)=>{if(url==='/api/session'){if(holdSession)await holdSession;return Response.json({authenticated:true,csrf:'test'});}return new Promise(resolve=>pending.push({body:JSON.parse(options.body),resolve}));};
  const tick=()=>new Promise(resolve=>setImmediate(resolve));
  try{
-  await import('../public/playground.mjs?ui-regression');await tick();
+  await import('../frontend-webapp/playground.mjs?ui-regression');await tick();
   let resume;holdSession=new Promise(resolve=>resume=resolve);
   element('query-editor').value='query Original { __typename }';
   const first=element('query-form').submit({preventDefault(){}});
