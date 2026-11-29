@@ -284,6 +284,17 @@ body.mode-results .results { display: flex; }
 .recap-track { margin-top: 12px; display: flex; align-items: center; gap: 16px; padding: 14px; border-radius: 22px; background: rgba(255,255,255,.12); }
 .recap-cover { width: 84px; height: 84px; border-radius: 14px; flex: none; background-size: cover; }
 .recap-stats { display: flex; justify-content: space-between; font-size: 15px; font-weight: 700; }
+/* My discoveries */
+.recap-inner { gap: 20px; }
+.recap-theme { font-size: 48px; }
+.recap-finds-row { margin-top: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.find { display: flex; flex-direction: column; gap: 2px; padding: 10px 10px 9px; border-radius: 16px;
+  background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.14); }
+.find strong { font-size: 30px; line-height: 1; font-weight: 900; color: #fff; }
+.find span { font-size: 12px; font-weight: 700; line-height: 1.2; color: rgba(255,255,255,.78); }
+.find:first-child { background: rgba(162,56,255,.42); border-color: rgba(201,139,255,.6); }
+.find.zero strong { color: rgba(255,255,255,.45); }
+.recap-artists { margin-top: 8px; font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Toasts ---------- */
 .toasts { position: fixed; z-index: 60; right: 48px; bottom: 40px; display: flex; flex-direction: column; gap: 14px; pointer-events: none; }

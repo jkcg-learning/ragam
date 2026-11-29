@@ -218,3 +218,25 @@ test('picks requests carry the listener\'s local time of day', async (t) => {
   assert.ok(['morning', 'afternoon', 'evening', 'late_night'].includes(moment), moment);
   assert.equal((await result(page, 'now')).ok, true);
 });
+
+test('the recap counts new and lesser-known artists met through Ragam', async (t) => {
+  const smallBand = {id: '102', title: 'Quiet Harbour', artist: {name: 'Small Band', id: '2002'}, preview: '/preview/102.wav',
+    discovery: true, genres: ['Folk'], reason: {themes: [{theme: 'calm', playlists: []}]}};
+  const {page} = await openDiscovery(t, () => [smallBand]);
+  await page.route('**/catalog/track/102?artist=1', (route) => route.fulfill({json: {artist_catalogue: {fans_on_deezer: 1200}}}));
+  await command(page, 'next', 'go');
+  assert.equal((await result(page, 'go')).track.id, '102');
+  await command(page, 'end', 'bye', {track_id: '102'});  // the song now playing
+  assert.deepEqual(await result(page, 'bye'), {ok: true, ended: true});
+  await page.evaluate(() => window.voiceEvent('drained'));
+  await page.locator('#recap').waitFor();
+  const finds = await page.locator('#recapFinds').innerText();
+  assert.match(finds, /1\s*new artist\b/);
+  assert.match(finds, /1\s*lesser-known/);
+  assert.match(finds, /1\s*new genre\b/);
+  assert.equal(await page.locator('#recapArtists').textContent(), 'Small Band');
+  if (process.env.RAGAM_SCREENSHOT_DIR) {  // optional: look at the card
+    await page.setViewportSize({width: 1366, height: 860});
+    await page.locator('#recap').screenshot({path: `${process.env.RAGAM_SCREENSHOT_DIR}/recap.png`});
+  }
+});

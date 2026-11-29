@@ -369,6 +369,7 @@
   }
 
   function trackSelected(track, {prefetch = true} = {}) {
+    noteDiscovery(track);
     startListen(track);
     played.add(String(track.id));
     tracksById.set(String(track.id), track);
@@ -506,6 +507,7 @@
 
   // After a like is recorded (voice or button): remember it, save it to Loved Tracks, say so.
   async function afterLike(track) {
+    noteDiscovery(track);
     if (!liked.some((p) => p.id === track.id)) liked.push(track);
     if (isPlaying(track)) ui.setVerdict('like');
     const saved = await setLoved(track, true);
@@ -743,17 +745,17 @@
 
     const label = (text, y) => { ctx.fillStyle = '#d9b3ff'; ctx.font = font(800, 28); ctx.fillText(text.toUpperCase(), P, y); };
     label('What moves me', 300);
-    ctx.fillStyle = '#fff'; ctx.font = font(900, 92);
-    let y = wrapText(ctx, `“${r.topResonance}”`, P, 400, W - 2 * P, 100, 3);
+    ctx.fillStyle = '#fff'; ctx.font = font(900, 84);
+    let y = wrapText(ctx, `“${r.topResonance}”`, P, 400, W - 2 * P, 92, 2);
     if (r.aspectLine) { ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = font(700, 40); ctx.fillText(r.aspectLine, P, y + 10); y += 70; }
 
     label('My mood', y + 70);
     ctx.fillStyle = '#fff'; ctx.font = font(800, 48); ctx.fillText(r.moods.join('  →  '), P, y + 135);
 
     const d = r.discovery || {};
-    label('Best discovery', y + 250);
+    label('Best discovery', y + 215);
     const cover = await loadImage(d.cover);
-    const cy = y + 285, size = 200;
+    const cy = y + 245, size = 150;
     if (cover) {
       ctx.save(); ctx.beginPath(); ctx.roundRect(P, cy, size, size, 28); ctx.clip();
       ctx.drawImage(cover, P, cy, size, size); ctx.restore();
@@ -761,11 +763,24 @@
       ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.beginPath(); ctx.roundRect(P, cy, size, size, 28); ctx.fill();
     }
     ctx.fillStyle = '#fff'; ctx.font = font(900, 50);
-    wrapText(ctx, d.title || '', P + size + 40, cy + 80, W - P * 2 - size - 40, 56, 2);
-    ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = font(700, 34); ctx.fillText(d.note || '', P + size + 40, cy + 185);
+    wrapText(ctx, d.title || '', P + size + 40, cy + 62, W - P * 2 - size - 40, 54, 1);
+    ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = font(700, 32); ctx.fillText(d.note || '', P + size + 40, cy + 118);
 
+    if (r.finds) {
+      const tiles = [[r.finds.artists.length, 'new artists'], [r.finds.lesser, 'lesser-known'],
+        [r.finds.loved, 'Loved Tracks'], [r.finds.genres, 'new genres']];
+      const tw = (W - 2 * P - 3 * 20) / 4, ty = H - 250;
+      label('My discoveries', ty - 24);
+      tiles.forEach(([n, text], i) => {
+        const x = P + i * (tw + 20);
+        ctx.fillStyle = i === 0 ? 'rgba(162,56,255,.5)' : 'rgba(255,255,255,.12)';
+        ctx.beginPath(); ctx.roundRect(x, ty, tw, 130, 24); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = font(900, 56); ctx.fillText(String(n), x + 22, ty + 68);
+        ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = font(700, 24); ctx.fillText(text, x + 22, ty + 108);
+      });
+    }
     ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = font(700, 32);
-    ctx.fillText(r.stats.join('  ·  '), P, H - 110);
+    ctx.fillText(r.stats.join('  ·  '), P, H - 70);
     return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
   }
   function downloadCard(blob) {
@@ -848,6 +863,30 @@
     }
   });
 
+  /* ---------- My discoveries (recap) ---------- */
+  // Artists met through a Ragam pick (played or liked), not ones the listener searched or started with.
+  const LESSER_KNOWN_FANS = 50000;  // same threshold as learning.py
+  const metArtists = new Map();     // artist id -> {name, trackId}
+  const ownArtists = new Set();
+  const discoveryGenres = new Set();
+  function noteDiscovery(track) {
+    const id = String(track?.artistId || '');
+    if (!id) return;
+    if (!track.reason) { ownArtists.add(id); return; }
+    if (!metArtists.has(id)) metArtists.set(id, {name: track.artist, trackId: String(track.id)});
+    if (track.discovery) for (const genre of track.genres || []) discoveryGenres.add(genre);
+  }
+  async function discoveriesSummary() {
+    const artists = [...metArtists].filter(([id]) => !ownArtists.has(id)).map(([, artist]) => artist);
+    // Deezer fan counts decide "lesser-known"; an artist whose count can't be read is simply not counted.
+    const facts = await Promise.allSettled(artists.slice(0, 10).map((artist) => /^\d+$/.test(artist.trackId)
+      ? api(`/catalog/track/${artist.trackId}?artist=1`, {signal: AbortSignal.timeout(4000)})
+      : Promise.reject(new Error('no id'))));
+    const lesser = facts.filter((f) => f.status === 'fulfilled' && Number.isFinite(f.value?.artist_catalogue?.fans_on_deezer)
+      && f.value.artist_catalogue.fans_on_deezer < LESSER_KNOWN_FANS).length;
+    return {artists: artists.map((artist) => artist.name), lesser, loved: loved.size, genres: discoveryGenres.size};
+  }
+
   ui.on('endSession', async () => {
     stopVoice();
     let profile = null;
@@ -855,8 +894,9 @@
     const top = (profile?.resonances || []).slice().sort((a, b) => b.weight - a.weight)[0];
     const moods = (profile?.mood?.history || []).filter((h) => h.energy != null).slice(-3).map((h) => moodLabel(h.energy));
     const best = liked.find((p) => p.discovery) || liked[0];
-    const genres = new Set(liked.filter((p) => p.discovery).flatMap((p) => p.genres));
+    const finds = await discoveriesSummary();
     ui.showRecap(lastRecap = {
+      finds,
       minutes: Math.max(1, Math.round((Date.now() - startedAt) / 60000)),
       topResonance: top?.theme || 'still listening',
       aspectLine: ASPECT_LINE[top?.aspect] || '',
@@ -864,7 +904,7 @@
       discovery: best ? {title: best.title, artist: best.artist, cover: best.cover, note: best.artist + (best.genres[0] ? ' · ' + best.genres[0] : '')}
         : {title: 'No likes yet', note: 'Like a pick to see it here'},
       stats: [`${talkedAbout.size} song${talkedAbout.size === 1 ? '' : 's'} talked about`, `${liked.length} liked`,
-        `${genres.size} new genre${genres.size === 1 ? '' : 's'}`],
+        `${played.size} song${played.size === 1 ? '' : 's'} played`],
     });
   });
 

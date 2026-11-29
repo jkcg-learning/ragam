@@ -794,6 +794,21 @@
     setCover($('recapDiscCover'), disc.cover, (disc.title || '') + (disc.artist || ''));
     setCover($('recapBg'), currentTrack && currentTrack.cover, currentTrack ? currentTrack.title + currentTrack.artist : 'ragam');
     const st = $('recapStats'); st.textContent = ''; (d.stats || []).forEach((s) => st.append(el('span', null, s)));
+    // "My discoveries": new artists met through Ragam, how many are lesser-known, Loved Tracks, new genres.
+    const f = d.finds, row = $('recapFinds');
+    row.textContent = '';
+    $('recapFindsBlock').hidden = !f;
+    if (f) {
+      [[f.artists.length, f.artists.length === 1 ? 'new artist' : 'new artists'], [f.lesser, 'lesser-known'],
+        [f.loved, 'in Loved Tracks'], [f.genres, f.genres === 1 ? 'new genre' : 'new genres']].forEach(([n, label]) => {
+        const tile = el('div', 'find' + (n ? '' : ' zero'));
+        tile.append(el('strong', null, String(n)), el('span', null, label));
+        row.append(tile);
+      });
+      $('recapArtists').textContent = f.artists.length
+        ? f.artists.slice(0, 4).join(' · ') + (f.artists.length > 4 ? ` +${f.artists.length - 4}` : '')
+        : 'Like or play a pick to meet new artists.';
+    }
     $('recap').hidden = false; $('recapShare').focus();
   }
   function hideRecap() { $('recap').hidden = true; }
