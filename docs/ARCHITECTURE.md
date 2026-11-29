@@ -21,3 +21,5 @@ backend-deezer calls Deezer OAuth, Pipe, and the public catalogue
 `backend-voice-service/src/realtime_voice/` owns the Pipecat pipeline. It does not import Flask.
 
 Trace export, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, covers Flask requests and the Flask `llm.chat` span. The voice process and the browser are not exporters. No store is selected in this repository.
+
+Online recommendation scores are separate. With `RAGAM_ONLINE_EVAL=1`, `backend-deezer/online_eval.py` sends the listener words, the task, the tracks, and DeepEval scores to Phoenix at `http://127.0.0.1:6006` after `/recommendations` returns. That path does not write those words onto the request spans.

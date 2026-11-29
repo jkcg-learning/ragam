@@ -124,6 +124,16 @@ Ajoutez `GRADIUM_API_KEY` dans `.env`. `GRADIUM_VOICE_ID` est facultatif : par d
 
 Les POST exigent l'origine et le jeton CSRF, comme les autres routes. L'humeur vient de l'audio (volume, hauteur, débit, pauses) : elle estime l'énergie de la voix, pas une émotion. La dernière humeur est gardée dans la session et ajoute une recherche « calme » ou « énergie », avec un poids réduit. `/feedback` et `/chat` peuvent remplir `session.profile` (`track_scores`, `artist_scores`, `exclude`), lu par `/recommendations` ; le contrat est décrit dans `recommend.py`. Les morceaux et les raisons viennent uniquement de la Simple API Deezer (`api.deezer.com`).
 
+### Évaluation en ligne
+
+Avec Python 3.11 ou plus récent, les dépendances Deezer incluent DeepEval et Phoenix. Dans un troisième terminal, depuis la racine :
+
+```sh
+PHOENIX_HOST=127.0.0.1 PHOENIX_TELEMETRY_ENABLED=false .venv/bin/phoenix serve
+```
+
+Mettez `RAGAM_ONLINE_EVAL=1` dans `.env`. Le juge est Ollama en local (`ollama serve`, modèle `RAGAM_EVAL_MODEL`, par défaut `llama3.2`). Relancez ensuite le backend Deezer. Chaque `/recommendations` réussi est noté en arrière-plan (respect de la tâche, cohérence, plus deux contrôles de code). Les cas apparaissent dans Phoenix sur [http://127.0.0.1:6006](http://127.0.0.1:6006), projet `ragam-recommendations`. Ces textes ne vont pas dans les traces de requête. `/feedback` reste le score de comportement.
+
 ## « Va avec le morceau en cours » (co-occurrence)
 
 `/recommendations?seed=<id Deezer>` ajoute les morceaux qui partagent le plus de playlists avec le morceau en cours. Mesuré hors ligne : +47 % par rapport au thème seul. Il faut un index construit à partir du dataset du challenge, rangé dans `data/cooc/` et jamais commité : `python cooc.py build --playlist-files 1`, puis redémarrer le serveur. Sans index, rien ne change. Détails et chiffres : [docs/COOCCURRENCE.md](docs/COOCCURRENCE.md).

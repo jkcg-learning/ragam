@@ -23,6 +23,7 @@ from media import fetch_media, valid_media
 from recommend import recommend, themes_from_text
 import voice
 from flask import Response, Flask, g, jsonify, redirect, request, send_file
+from online_eval import enabled as online_eval_enabled, eval_chat_url, submit as submit_online_eval, warn_if_same_model
 from telemetry import install as install_telemetry, model_span
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
@@ -317,8 +318,9 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     public_host = public_parts.netloc if public_origin else None
     app = Flask(__name__, static_folder=None)
     app.config['MAX_CONTENT_LENGTH'] = 65536
-    # Tests pass an explicit config and must not export to a developer endpoint.
+    # Tests pass an explicit config and must not export to a developer endpoint or start a judge.
     install_telemetry(app, '' if config is not None else os.environ.get('OTEL_EXPORTER_OTLP_ENDPOINT', ''))
+    online_eval_on = config is None and online_eval_enabled(settings)
     sessions = {}
     guard = threading.RLock()
     sdk = root / 'node_modules/@deezer/sdk-player/build/umd/index.js'
@@ -784,6 +786,25 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
             app.logger.info('Recommendations seed=%s tracks=%d neighbor_source=%s warnings=%d', seed,
                             len(result['tracks']), (result['goes_with'] or {}).get('source'),
                             len(result['warnings']))
+            if online_eval_on:
+                try:
+                    eval_url = eval_chat_url(settings.get('RAGAM_EVAL_BASE_URL', ''))
+                    eval_model = configured_setting(settings.get('RAGAM_EVAL_MODEL', ''))
+                    if not re.fullmatch(r'\S{1,100}', eval_model):
+                        eval_model = '' if eval_url else llm_model
+                    if not eval_url:
+                        warn_if_same_model(llm_model, eval_model, app.logger)
+                    mood = args.get('mood') if isinstance(args.get('mood'), str) and args.get('mood') else ''
+                    if not mood and isinstance(profile.get('mood'), str):
+                        mood = profile['mood']
+                    submit_online_eval(g.session, result, mood, {
+                        'llm_url': eval_url or llm_url,
+                        'llm_key': '' if eval_url else llm_key,
+                        'eval_model': eval_model,
+                        'phoenix': settings.get('PHOENIX_ENDPOINT') or 'http://127.0.0.1:6006',
+                    }, enabled=True, logger=app.logger)
+                except Exception as exc:
+                    app.logger.warning('online recommendation eval skipped: %s', type(exc).__name__)
             return jsonify(result)
         except ValueError:
             return error('no_themes', 400)

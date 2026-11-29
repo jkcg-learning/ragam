@@ -53,6 +53,7 @@ There is no separate lint, format, or typecheck command. This is a private app, 
 - `VOICE_SERVICE_TOKEN` is at least 16 characters and is not a Gradium or LLM key.
 - Live voice is on only when `RAGAM_LIVE_VOICE=1` and the token is long enough.
 - Trace export is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Spans record the route and `llm.chat`, not the prompt or secrets. The voice process and the browser do not export yet. The operator names the store.
+- Online eval is off unless `RAGAM_ONLINE_EVAL=1`. Cases go only to Phoenix at `http://127.0.0.1:6006` (or `localhost`). Do not put listener words on the request spans. The judge is Ollama at `http://127.0.0.1:11434` when `RAGAM_EVAL_BASE_URL` is set. Otherwise it uses the chat model.
 - Coding agents run command execution inside `docker compose -f compose.sandbox.yaml run --rm workspace` when they need isolation. That file mounts this repository only. Do not mount host SSH keys, cloud credential files, or a production env. Humans may still run the verified commands on the host.
 
 ## Change discipline
