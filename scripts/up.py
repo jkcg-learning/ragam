@@ -66,8 +66,6 @@ def run(command, **kwargs):
 
 def ensure_venv(venv, requirements):
     python = venv_python(venv)
-    if python.is_file() and "--install" not in sys.argv:
-        return python
     if not python.is_file():
         run([sys.executable, "-m", "venv", str(venv)])
     run([str(python), "-m", "pip", "install", "-r", str(requirements)])

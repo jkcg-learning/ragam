@@ -8,7 +8,7 @@ Human setup is `python3 scripts/up.py` from the repository root. This file is th
 python3 scripts/up.py
 ```
 
-That creates either venv when it is missing, installs its requirements, builds `dist/ragam-voice.js` when it is missing, stops whatever is listening on port 3000 or 7861, and starts both processes. Ctrl+C stops both. `python3 scripts/up.py --install` reinstalls. The voice process reads the root `.env` because its working directory stays the root.
+That creates either venv when it is missing, installs `backend-deezer/requirements.txt` and `backend-voice-service/requirements.txt` on every run, builds `dist/ragam-voice.js` when it is missing, stops whatever is listening on port 3000 or 7861, and starts both processes. Ctrl+C stops both. `python3 scripts/up.py --install` also reinstalls the Node packages. The voice process reads the root `.env` because its working directory stays the root.
 
 The same processes, started by hand:
 

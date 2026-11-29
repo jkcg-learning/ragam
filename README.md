@@ -18,7 +18,7 @@ python3 scripts/up.py
 
 Then open [http://localhost:3000/ragam/](http://localhost:3000/ragam/). The host must be `localhost` and the port must be `3000`.
 
-The command creates `.venv` and `backend-voice-service/.venv` when they are absent, installs their requirements, and runs `npm ci` and `npm run build:voice` when the voice bundle is absent. It then stops whatever is already listening on port 3000 or 7861, and starts both processes. Run `python3 scripts/up.py --install` to reinstall.
+The command creates `.venv` and `backend-voice-service/.venv` when they are absent. Every run installs `backend-deezer/requirements.txt` into `.venv` and `backend-voice-service/requirements.txt` into `backend-voice-service/.venv`. It runs `npm ci` and `npm run build:voice` when the voice bundle is absent. It then stops whatever is already listening on port 3000 or 7861, and starts both processes. Run `python3 scripts/up.py --install` to reinstall the Node packages too.
 
 `.env` needs `DEEZER_CLIENT_ID`, `RAGAM_LIVE_VOICE=1`, a `VOICE_SERVICE_TOKEN` of at least 16 characters, `GRADIUM_API_KEY`, `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL`. The voice token is not a Gradium or model key. No client secret is required for this PKCE flow.
 
