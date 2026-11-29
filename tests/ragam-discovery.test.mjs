@@ -209,3 +209,12 @@ test('asking to end the session shows the recap after the goodbye and ends voice
   assert.equal(await page.locator('#recapDownload').isVisible(), true);
   assert.equal(await page.locator('#micBtn').getAttribute('aria-label') === 'End live voice', false);  // voice ended
 });
+
+test('picks requests carry the listener\'s local time of day', async (t) => {
+  const {page} = await openDiscovery(t, () => [pick('102', 'Quiet Harbour', 'late night')]);
+  const request = page.waitForRequest((r) => new URL(r.url()).pathname === '/recommendations');
+  await command(page, 'suggest', 'now', {themes: ['calm']});
+  const moment = new URL((await request).url()).searchParams.get('moment');
+  assert.ok(['morning', 'afternoon', 'evening', 'late_night'].includes(moment), moment);
+  assert.equal((await result(page, 'now')).ok, true);
+});

@@ -784,7 +784,7 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
             result = recommend(catalog, themes, seed_track_id=seed, mood=args.get('mood') or profile.get('mood'),
                                discover=args.get('discover') == '1', profile=profile, limit=limit,
                                artists=artists, neighbors=dataset_neighbors if cooc_index else None,
-                               seed_fallback=args.get('from_seed') == '1')
+                               seed_fallback=args.get('from_seed') == '1', moment=args.get('moment'))
             app.logger.info('Recommendations seed=%s tracks=%d neighbor_source=%s warnings=%d', seed,
                             len(result['tracks']), (result['goes_with'] or {}).get('source'),
                             len(result['warnings']))

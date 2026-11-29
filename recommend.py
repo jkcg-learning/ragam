@@ -21,6 +21,9 @@ from catalog import CatalogError
 from cooc import norm_artist as _norm_artist, norm_title as _norm_title
 
 MOOD_QUERIES = {'calme': 'calme', 'énergique': 'énergie'}
+# The listener's local time of day, as a soft extra playlist search (never replaces their themes).
+MOMENT_QUERIES = {'morning': 'morning', 'afternoon': 'afternoon', 'evening': 'evening', 'late_night': 'late night'}
+MOMENT_WEIGHT = 0.4
 MAX_THEMES = 5
 MAX_THEME_LEN = 60
 STOPWORDS = set('''
@@ -131,7 +134,8 @@ MAX_NEIGHBORS = 8       # neighbours matched to Deezer per request (each costs o
 
 
 def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False, profile=None,
-              limit=10, playlists_per_theme=4, workers=8, artists=None, neighbors=None, seed_fallback=False):
+              limit=10, playlists_per_theme=4, workers=8, artists=None, neighbors=None, seed_fallback=False,
+              moment=None):
     """artists: names proposed by the LLM. Only those the catalogue returns are used.
 
     neighbors: optional callable(seed_view) -> {'source': 'dataset' | 'trackmix', 'with': seed title,
@@ -167,6 +171,8 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         # A first listen has no conversation themes yet. Use the catalogue's
         # genre (or artist) as the playlist query and keep the normal ranking.
         weights.update(dict.fromkeys(clean_themes(seed_genres[:2] or [seed['artist']['name']]), 1.0))
+    if moment in MOMENT_QUERIES and weights and MOMENT_QUERIES[moment] not in {t.lower() for t in weights}:
+        weights[MOMENT_QUERIES[moment]] = MOMENT_WEIGHT
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         def playlists_for(theme):

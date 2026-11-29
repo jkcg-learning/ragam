@@ -323,13 +323,34 @@
   let completedDiscovery;
   let advancing;
 
+  // The listener's local moment, from their own clock: a soft signal for picks and for Ragam's replies.
+  function listeningMoment(date = new Date()) {
+    const hour = date.getHours();
+    const daypart = hour >= 5 && hour < 12 ? 'morning' : hour < 17 && hour >= 12 ? 'afternoon'
+      : hour < 22 && hour >= 17 ? 'evening' : 'late_night';
+    const day = date.getDay();
+    return {daypart, weekend: day === 0 || day === 6 || (day === 5 && hour >= 18), hour};
+  }
+  const MOMENT_LABEL = {morning: 'morning', afternoon: 'afternoon', evening: 'evening', late_night: 'late night'};
+  const MOMENT_GREETING = {
+    morning: 'Morning listening, next to Flow', afternoon: 'Afternoon listening, next to Flow',
+    evening: 'Evening listening, next to Flow', late_night: 'Late-night listening, next to Flow',
+  };
+  function showMoment() {
+    const {daypart, weekend} = listeningMoment();
+    const eyebrow = document.querySelector('#empty .eyebrow');
+    if (eyebrow) eyebrow.textContent = MOMENT_GREETING[daypart] + (weekend ? ' · weekend' : '');
+  }
+
   function discoveryPlayerState() {
     const picks = discovery?.picks || [];
-    return {...ui.playerSnapshot(), picks: picks.slice(0, 6).map(({id, title, artist}) => ({id, title, artist}))};
+    const {daypart, weekend} = listeningMoment();
+    return {...ui.playerSnapshot(), picks: picks.slice(0, 6).map(({id, title, artist}) => ({id, title, artist})),
+      moment: {daypart, weekend}};
   }
 
   async function fetchPicks(track = ui.playerSnapshot().track, themes = [], artists = [], {matchThemes = false} = {}) {
-    const params = new URLSearchParams({discover: '1', limit: '6', from_seed: '1'});
+    const params = new URLSearchParams({discover: '1', limit: '6', from_seed: '1', moment: listeningMoment().daypart});
     const seed = track && trackFields(track).track_id;
     if (seed) params.set('seed', seed);
     for (const theme of themes) params.append('themes', theme);
@@ -865,6 +886,7 @@
         try { ({openVoice} = await import('./ragam-voice.js')); } catch { /* music stays available */ }
       }
     } catch (error) { fail(error); }
+    showMoment();
     loadSuggestions();
     refreshProfile();
   })();

@@ -621,7 +621,10 @@
   function reasonChips(p) {
     const out = [], r = p.reason || {}, near = r.goes_with;
     if (near) out.push(near.source === 'dataset' ? `Often with “${near.with}” · ${near.count} playlists` : `In the Deezer mix of “${near.with}”`);
+    const MOMENTS = {'morning': 'For your morning', 'afternoon': 'For your afternoon', 'evening': 'For your evening',
+      'late night': 'For a late night'};
     (r.themes || []).forEach((t) => {
+      if (MOMENTS[t.theme]) { out.push(MOMENTS[t.theme]); return; }
       const n = (t.playlists || []).length;
       out.push(n === 1 ? `“${t.theme}” · ${t.playlists[0].title}` : `“${t.theme}” · ${n} playlists`);
     });
