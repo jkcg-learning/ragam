@@ -170,7 +170,7 @@ export function openVoice({csrf, lang, state, onEvent}) {
         webrtcRequestParams: {
           endpoint,
           headers: new Headers({'X-CSRF-Token': csrf}),
-          requestData: {lang, state: state(), attempt},
+          requestData: {lang, state: state(), attempt, music_protocol: 2},
           timeout: 8000,
         },
       });

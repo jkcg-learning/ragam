@@ -18,3 +18,5 @@ jobs:
       - run: npm ci
       - run: npm run build:voice
       - run: npm run test:playground
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run test:discovery
