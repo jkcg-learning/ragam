@@ -72,6 +72,16 @@
       <div class="np-bar"><div id="npProgress" class="np-fill"></div></div>
       <span class="np-time dim">0:30</span>
     </div>
+    <div class="np-verdict" role="group" aria-label="Your verdict on this song">
+      <button id="npLike" class="verdict like" type="button" aria-pressed="false" title="I like it: save to Loved Tracks">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11v9H4v-9zM7 11l4-8a2 2 0 012 2v4h5.5a2 2 0 012 2.3l-1.2 7A2 2 0 0117.3 20H7"></path></svg>
+        <span>Love it</span>
+      </button>
+      <button id="npDislike" class="verdict dislike" type="button" aria-pressed="false" title="Not for me: skip to the next pick">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 13V4h3v9zM17 13l-4 8a2 2 0 01-2-2v-4H5.5a2 2 0 01-2-2.3l1.2-7A2 2 0 016.7 4H17"></path></svg>
+        <span>Not for me</span>
+      </button>
+    </div>
     <button id="npReplay" class="pill small" type="button" hidden>Replay preview</button>
     <div id="resonanceMini" class="res-mini" hidden>
       <div class="lbl">Your resonance</div>
@@ -80,6 +90,7 @@
     </div>
     <div id="resultsVoice" class="results-voice" hidden>
       <span id="resultsVoiceStatus" role="status"></span>
+      <button id="backToListening" class="pill small" type="button">Back to listening</button>
       <button id="resultsVoiceEnd" class="pill small" type="button">End voice</button>
     </div>
     <button id="talkAgain" class="talk-again" type="button">
@@ -172,6 +183,7 @@
     <p class="dim">Ragam keeps this taste for next time. Share the card, or turn your likes into a playlist.</p>
     <div class="recap-actions">
       <button id="recapShare" class="btn primary" type="button">Share card</button>
+      <button id="recapDownload" class="btn light" type="button">Download card</button>
       <button id="recapPlaylist" class="btn light" type="button">Save likes as a playlist</button>
       <button id="recapClose" class="btn" type="button">Back</button>
     </div>
@@ -185,6 +197,11 @@
       <div class="recap-disc"><div class="lbl">Best discovery</div>
         <div class="recap-track"><div id="recapDiscCover" class="recap-cover" role="img" aria-label="Cover"></div>
           <div><div id="recapDiscTitle" class="strong big"></div><div id="recapDiscNote" class="dim"></div></div></div></div>
+      <div class="recap-finds" id="recapFindsBlock" hidden>
+        <div class="lbl">My discoveries</div>
+        <div id="recapFinds" class="recap-finds-row"></div>
+        <div id="recapArtists" class="recap-artists dim"></div>
+      </div>
       <div id="recapStats" class="recap-stats dim"></div>
     </div>
   </article>

@@ -109,9 +109,10 @@ export function openVoice({csrf, lang, state, onEvent}) {
         emit('ready', analyser);
       },
       onUserStartedSpeaking() {
+        // The service starts a turn only on real words (3 to interrupt Ragam), so a noise never
+        // mutes the reply here; a real interruption stops the audio on the server side.
         clearTimeout(tailTimer);
         phase = 'user';
-        playout.muted = true;
         emit('listening');
       },
       onUserStoppedSpeaking() {
@@ -120,7 +121,8 @@ export function openVoice({csrf, lang, state, onEvent}) {
         emit('thinking');
       },
       onUserTranscript(data) {
-        if (data.final) emit('transcript', data.text);
+        // Interim words show live what Ragam is hearing; the final text is the turn.
+        emit(data.final ? 'transcript' : 'partial', data.text);
       },
       onBotStartedSpeaking() {
         phase = 'bot';
@@ -146,7 +148,7 @@ export function openVoice({csrf, lang, state, onEvent}) {
       },
       onUICommand({command, payload}) {
         if (command === 'ragam-music' && typeof payload?.id === 'string' &&
-            ['next', 'suggest', 'play', 'facts', 'reflect'].includes(payload.action) && Array.isArray(payload.themes)) {
+            ['next', 'suggest', 'play', 'facts', 'reflect', 'end', 'blend'].includes(payload.action) && Array.isArray(payload.themes)) {
           emit('music-command', payload);
         }
       },
@@ -168,7 +170,7 @@ export function openVoice({csrf, lang, state, onEvent}) {
         webrtcRequestParams: {
           endpoint,
           headers: new Headers({'X-CSRF-Token': csrf}),
-          requestData: {lang, state: state(), attempt},
+          requestData: {lang, state: state(), attempt, music_protocol: 2},
           timeout: 8000,
         },
       });

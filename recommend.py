@@ -21,6 +21,12 @@ from catalog import CatalogError
 from cooc import norm_artist as _norm_artist, norm_title as _norm_title
 
 MOOD_QUERIES = {'calme': 'calme', 'énergique': 'énergie'}
+# The listener's local time of day, as a soft extra playlist search (never replaces their themes).
+MOMENT_QUERIES = {'morning': 'morning', 'afternoon': 'afternoon', 'evening': 'evening', 'late_night': 'late night'}
+MOMENT_WEIGHT = 0.4
+SIMILAR_ARTISTS = 8       # "same vibe": the playing artist's closest similar artists on Deezer
+SAME_GENRE_WEIGHT = 0.4   # the playing song's genre as a soft extra search in "same vibe" mode
+SOUNDS_LIKE_WEIGHT = 1.2  # a top similar artist weighs about like a strong theme match
 MAX_THEMES = 5
 MAX_THEME_LEN = 60
 STOPWORDS = set('''
@@ -68,6 +74,17 @@ def clean_themes(themes):
             seen.add(theme.lower())
             out.append(theme)
     return out[:MAX_THEMES]
+
+
+def broader_queries(theme):
+    """Shorter playlist searches for a theme that found nothing: playlist titles are short and
+    generic ("Nostalgia", "Slow songs"), the listener's phrase usually is not."""
+    words = [w for w in re.findall(r"[\wÀ-ÿ'-]+", theme.lower()) if len(w) > 2 and w not in STOPWORDS]
+    out = []
+    for query in (' '.join(words[:2]), ' '.join(words[-2:]), words[0] if words else ''):
+        if query and query != theme.lower() and query not in out:
+            out.append(query)
+    return out[:2]
 
 
 def themes_from_text(text):
@@ -120,7 +137,8 @@ MAX_NEIGHBORS = 8       # neighbours matched to Deezer per request (each costs o
 
 
 def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False, profile=None,
-              limit=10, playlists_per_theme=4, workers=8, artists=None, neighbors=None, seed_fallback=False):
+              limit=10, playlists_per_theme=4, workers=8, artists=None, neighbors=None, seed_fallback=False,
+              moment=None, same_genre=False):
     """artists: names proposed by the LLM. Only those the catalogue returns are used.
 
     neighbors: optional callable(seed_view) -> {'source': 'dataset' | 'trackmix', 'with': seed title,
@@ -156,6 +174,31 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         # A first listen has no conversation themes yet. Use the catalogue's
         # genre (or artist) as the playlist query and keep the normal ranking.
         weights.update(dict.fromkeys(clean_themes(seed_genres[:2] or [seed['artist']['name']]), 1.0))
+    # "Same vibe / same genre": search the playing song's own genres, keep its artist, no discovery push.
+    soft_themes = set()
+    if same_genre and seed_genres:
+        # A soft signal only: genre labels are coarse (Coldplay and AC/DC are both "Rock"); the playing
+        # artist's similar artists ("sounds like") lead, see below.
+        for genre in clean_themes(seed_genres[:2]):
+            if genre not in weights:
+                weights[genre] = SAME_GENRE_WEIGHT
+                soft_themes.add(genre)
+        discover = False
+    moment_theme = None
+    # An explicit "same vibe" request overrides the time of day.
+    if (moment in MOMENT_QUERIES and weights and not same_genre
+            and MOMENT_QUERIES[moment] not in {t.lower() for t in weights}):
+        moment_theme = MOMENT_QUERIES[moment]
+        weights[moment_theme] = MOMENT_WEIGHT
+    # Picks found only through the time of day stay a minority: the listener's themes come first.
+    moment_cap = 1 if same_genre else max(1, limit // 3)  # "same vibe": at most one genre-only pick
+
+    if moment_theme:
+        soft_themes.add(moment_theme)
+
+    def moment_only(hits, suggested=None, near=None, sounds_like=None):
+        """Found only through a soft signal (time of day, or the genre in "same vibe" mode): capped."""
+        return bool(hits) and set(hits) <= soft_themes and not suggested and not near and not sounds_like
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         def playlists_for(theme):
@@ -166,6 +209,18 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
                 return theme, []
 
         found = dict(pool.map(playlists_for, weights))
+        # A theme with no playlist gets broader searches, kept under the listener's theme so the
+        # reason stays honest (it shows the playlist titles that matched).
+        broader = {q: theme for theme, playlists in found.items() if not playlists
+                   for q in broader_queries(theme) if q not in {t.lower() for t in found}}
+        for query, playlists in pool.map(playlists_for, list(broader)):
+            if playlists:
+                found[broader[query]] = found[broader[query]] + playlists
+        # Still nothing at all: fall back to the playing song's genre (or artist), like a first listen.
+        if seed_fallback and seed and not any(found.values()) and not artists:
+            for theme, playlists in pool.map(playlists_for, clean_themes(seed_genres[:2] or [seed['artist']['name']])):
+                found[theme] = playlists
+                weights.setdefault(theme, 1.0)
 
         def tracks_for(item):
             theme, playlist = item
@@ -213,6 +268,31 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
             artist_id = str((entry['track'].get('artist') or {}).get('id', ''))
             if artist_id in suggested_by_artist:
                 entry['suggested'] = suggested_by_artist[artist_id]
+
+        # Same vibe: the playing artist's closest similar artists on Deezer ("sounds like Coldplay").
+        # Genre labels alone are too coarse (Coldplay and AC/DC are both "Rock").
+        if same_genre and seed and seed['artist']['id']:
+            try:
+                similar = catalog.related_artists(seed['artist']['id'], SIMILAR_ARTISTS)
+            except CatalogError:
+                similar = []
+                warnings.append('similar_artists_unavailable')
+            similar = [a for a in similar if isinstance(a, dict) and 'id' in a][:SIMILAR_ARTISTS]
+
+            def similar_top(item):
+                rank, artist = item
+                try:
+                    tracks = catalog.artist_top(artist['id'], 3)
+                except CatalogError:
+                    return rank, artist, None
+                return rank, artist, next((t for t in tracks if isinstance(t, dict) and 'id' in t and t.get('preview')
+                                           and t.get('readable') is not False and str(t['id']) not in excluded), None)
+
+            for rank, artist, track in pool.map(similar_top, list(enumerate(similar))):
+                if track:
+                    entry = candidates.setdefault(str(track['id']), {'track': track, 'hits': {}})
+                    entry['sounds_like'] = {'artist': seed['artist']['name'], 'rank': rank,
+                                            'weight': round(1 - rank / max(1, len(similar)), 3)}
 
         near_info = None
         if neighbors and seed:
@@ -265,9 +345,18 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
             score += float(track_scores.get(str(entry['track']['id']), 0))
             score += 0.5 * float(artist_scores.get(artist_id, 0))
             score += NEIGHBOR_WEIGHT * (entry['near']['weight'] if entry.get('near') else 0)
+            score += SOUNDS_LIKE_WEIGHT * (entry['sounds_like']['weight'] if entry.get('sounds_like') else 0)
             return score + (0.6 if entry.get('suggested') else 0)
 
-        ranked = sorted(candidates.values(), key=base_score, reverse=True)[:limit * 2]
+        ranked, extra_moment = [], 0
+        for entry in sorted(candidates.values(), key=base_score, reverse=True):
+            if moment_only(entry['hits'], entry.get('suggested'), entry.get('near'), entry.get('sounds_like')):
+                if extra_moment > moment_cap:  # keep a few spares in case the listener's themes run short
+                    continue
+                extra_moment += 1
+            ranked.append(entry)
+            if len(ranked) >= limit * 2:
+                break
 
         def with_genres(entry):
             view = _track_view(entry['track'])
@@ -285,23 +374,40 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         if discover and seed and view['artist']['id'] == seed['artist']['id']:
             continue
         score = base_score(entry) + (0.3 if discover and discovery else 0)
+        if same_genre and seed_genres and view['genres']:
+            score += 0.5 if set(view['genres']) & set(seed_genres) else -1.0
         view.update(discovery=discovery, score=round(score, 3), reason={
             'text': _reason_text(view, entry['hits'], discovery, seed_genres, entry.get('suggested'), entry.get('near')),
             'themes': [{'theme': t, 'playlists': ps} for t, ps in entry['hits'].items()],
             'suggested_artist': (entry.get('suggested') or {}).get('name'),
             'suggested_as_heard': (entry.get('suggested') or {}).get('said'),
-            'goes_with': entry.get('near')})
+            'goes_with': entry.get('near'),
+            'sounds_like': (entry.get('sounds_like') or {}).get('artist')})
         results.append(view)
     results.sort(key=lambda v: v['score'], reverse=True)
 
-    picked = []
+    picked, held, moment_picks = [], [], 0
     for view in results:
         artist = view['artist']['id']
         if per_artist.get(artist, 0) >= 2:
             continue
+        only_moment = moment_only([t['theme'] for t in view['reason']['themes']],
+                                  view['reason']['suggested_artist'], view['reason']['goes_with'],
+                                  view['reason'].get('sounds_like'))
+        if only_moment and moment_picks >= moment_cap:
+            held.append(view)
+            continue
+        moment_picks += only_moment
         per_artist[artist] = per_artist.get(artist, 0) + 1
         picked.append(view)
         if len(picked) >= limit:
             break
+    for view in held:  # the listener's themes ran short: fill up rather than return fewer picks
+        if len(picked) >= limit:
+            break
+        artist = view['artist']['id']
+        if per_artist.get(artist, 0) < 2:
+            per_artist[artist] = per_artist.get(artist, 0) + 1
+            picked.append(view)
     return {'themes': list(weights), 'seed': seed, 'tracks': picked, 'warnings': warnings,
             'artists': list(verified.values()), 'goes_with': near_info}

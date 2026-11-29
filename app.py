@@ -20,6 +20,7 @@ from catalog import Catalog, CatalogError
 from cooc import CoocIndex
 from learning import ProfileStore, register_learning
 from media import fetch_media, valid_media
+from blend import blend
 from recommend import recommend, themes_from_text
 import voice
 from flask import Response, Flask, g, jsonify, redirect, request, send_file
@@ -493,6 +494,14 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     def styles():
         return send_file(root / 'public/styles.css', mimetype='text/css')
 
+    @app.get('/home.css')
+    def home_css():
+        return send_file(root / 'public/home.css', mimetype='text/css')
+
+    @app.get('/home.js')
+    def home_js():
+        return send_file(root / 'public/home.js', mimetype='text/javascript')
+
     @app.get('/companion')
     def companion():
         return send_file(root / 'public/companion.html')
@@ -776,7 +785,8 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
             result = recommend(catalog, themes, seed_track_id=seed, mood=args.get('mood') or profile.get('mood'),
                                discover=args.get('discover') == '1', profile=profile, limit=limit,
                                artists=artists, neighbors=dataset_neighbors if cooc_index else None,
-                               seed_fallback=args.get('from_seed') == '1')
+                               seed_fallback=args.get('from_seed') == '1', moment=args.get('moment'),
+                               same_genre=args.get('same_genre') == '1')
             app.logger.info('Recommendations seed=%s tracks=%d neighbor_source=%s warnings=%d', seed,
                             len(result['tracks']), (result['goes_with'] or {}).get('source'),
                             len(result['warnings']))
@@ -785,6 +795,29 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
             return error('no_themes', 400)
         except CatalogError:
             return error('catalog_failed', 502)
+
+    @app.get('/recommendations/blend')
+    def recommendations_blend():
+        """Listening together. ?people=[{"name": "Maya", "artists": ["Khruangbin"]}, {"name": null,
+        "artists": ["Radiohead"]}] (JSON, 2-3 people) [&limit=6]. Songs between their tastes (blend.py)."""
+        try:
+            people = json.loads(request.args.get('people', ''))
+            limit = min(10, max(1, int(request.args.get('limit', 6))))
+        except ValueError:
+            return error('invalid_request', 400)
+        exclude = []
+        if g.session:
+            learning.sync_into(g.session)  # never bring back what the listener rejected
+            with g.session.lock:
+                exclude = list(g.session.profile.get('exclude', []))
+        try:
+            result = blend(catalog, people, limit=limit, exclude=exclude)
+        except ValueError:
+            return error('need_two_people', 400)
+        except CatalogError:
+            return error('catalog_failed', 502)
+        app.logger.info('Blend people=%d mode=%s tracks=%d', len(result['people']), result['mode'], len(result['tracks']))
+        return jsonify(result)
 
     @app.post('/chat')
     def chat():

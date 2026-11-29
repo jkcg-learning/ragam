@@ -5,6 +5,7 @@
   "scripts": {
     "build:voice": "esbuild scripts/ragam-voice.mjs --bundle --minify --format=esm --outfile=dist/ragam-voice.js",
     "sdk:install": "node scripts/install-sdk.mjs",
+    "test:discovery": "node --test tests/ragam-discovery.test.mjs",
     "test:playground": "node --test tests/playground.test.mjs"
   },
   "engines": {
@@ -15,6 +16,7 @@
     "@pipecat-ai/small-webrtc-transport": "1.11.4"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "playwright-core": "1.65.1"
   }
 }
