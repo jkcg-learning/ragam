@@ -57,5 +57,30 @@ class MomentCapTests(unittest.TestCase):
         self.assertGreater(len(result['tracks']), 3)  # more than the 1 theme song + 2 moment picks
 
 
+
+class SameGenreTests(unittest.TestCase):
+    """"Same vibe / same genre": stay in the playing song's genre instead of pushing discovery."""
+
+    def test_same_genre_ranks_the_seed_genre_first(self):
+        # Seed: Pink Floyd "Time" (Rock). Theme tracks: T10 Chanson, T11 Rock, T12 Jazz. Similar artist: Floyd-ish (Rock).
+        class Catalog(FakeCatalog):
+            def related_artists(self, artist_id, limit=10):
+                return [{'id': 870, 'name': 'Floyd-ish'}]
+
+            def artist_top(self, artist_id, limit=5):
+                if str(artist_id) == '870':
+                    return [{'id': 87, 'title': 'Echoes-ish', 'readable': True, 'preview': 'https://x/87.mp3',
+                             'artist': {'id': 870, 'name': 'Floyd-ish'}, 'album': {'id': 1001}}]
+                return super().artist_top(artist_id, limit)
+
+        normal = recommend(Catalog(), ['temps qui passe'], seed_track_id='500', discover=True, limit=3)
+        same = recommend(Catalog(), ['temps qui passe'], seed_track_id='500', discover=True, same_genre=True, limit=3)
+        self.assertNotEqual(normal['tracks'][0]['genres'], ['Rock'])  # discovery prefers a different genre
+        self.assertTrue(all(t['genres'] == ['Rock'] for t in same['tracks'][:2]), same['tracks'])
+        self.assertIn('Rock', same['themes'])  # the seed's genre is searched too
+        sounds = [t for t in same['tracks'] if t['reason'].get('sounds_like')]
+        self.assertEqual([(t['artist']['name'], t['reason']['sounds_like']) for t in sounds], [('Floyd-ish', 'Pink Floyd')])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -620,6 +620,7 @@
 
   function reasonChips(p) {
     const out = [], r = p.reason || {}, near = r.goes_with, blend = r.blend;
+    if (r.sounds_like) out.push(`Sounds like ${r.sounds_like}`);
     if (blend?.mode === 'bridge') {
       out.push(`For both of you · ${blend.between.join(' & ')}`);
       out.push(blend.playlist_count ? `${blend.playlist_count} shared playlist${blend.playlist_count === 1 ? '' : 's'}`
@@ -641,6 +642,7 @@
   function whySentence(p) {
     if (p.why) return p.why;
     const r = p.reason || {}, parts = [], near = r.goes_with, blend = r.blend;
+    if (r.sounds_like) parts.push(`Deezer lists this artist among the closest to ${r.sounds_like}, the song you were playing.`);
     if (blend?.mode === 'bridge') {
       const names = (blend.playlists || []).map((pl) => `“${pl.title}”`).join(', ');
       parts.push(blend.playlist_count

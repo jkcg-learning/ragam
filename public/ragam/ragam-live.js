@@ -84,7 +84,7 @@
     return {id: String(t.id), title: t.title, artist: t.artist?.name || '', artistId: String(t.artist?.id || ''),
       genres: t.genres || [], cover: t.album?.cover || null, preview: t.preview || null,
       discovery: !!t.discovery, reason: t.reason || {themes: []},
-      source: t.reason?.blend ? 'related' : t.reason?.goes_with?.source === 'trackmix' ? 'mix'
+      source: t.reason?.blend || t.reason?.sounds_like ? 'related' : t.reason?.goes_with?.source === 'trackmix' ? 'mix'
         : t.reason?.suggested_artist ? 'artist' : 'playlist'};
   }
   function trackFields(t) {
@@ -352,8 +352,12 @@
       moment: {daypart, weekend}};
   }
 
-  async function fetchPicks(track = ui.playerSnapshot().track, themes = [], artists = [], {matchThemes = false} = {}) {
-    const params = new URLSearchParams({discover: '1', limit: '6', from_seed: '1', moment: listeningMoment().daypart});
+  async function fetchPicks(track = ui.playerSnapshot().track, themes = [], artists = [], {matchThemes = false, similar = false} = {}) {
+    // similar: "same vibe / same genre": stay in the playing song's genre instead of pushing discovery.
+    const params = new URLSearchParams(similar
+      ? {discover: '0', same_genre: '1', limit: '6', from_seed: '1', moment: listeningMoment().daypart}
+      : {discover: '1', limit: '6', from_seed: '1', moment: listeningMoment().daypart});
+    if (similar) matchThemes = false;
     const seed = track && trackFields(track).track_id;
     if (seed) params.set('seed', seed);
     for (const theme of themes) params.append('themes', theme);
@@ -384,13 +388,13 @@
     if (prefetch) prefetchPicks(track);
   }
 
-  function advance(themes = [], current = () => true, {prefetch = true} = {}) {
+  function advance(themes = [], current = () => true, {prefetch = true, similar = false} = {}) {
     if (advancing?.selection === selection) return advancing.result;
     const original = selection;
     const result = (async () => {
       try {
-        const picks = await (!themes.length && (discovery?.ranking || prefetched) ||
-          fetchPicks(undefined, themes, [], {matchThemes: themes.length > 0}));
+        const picks = await (!similar && !themes.length && (discovery?.ranking || prefetched) ||
+          fetchPicks(undefined, themes, [], {matchThemes: themes.length > 0, similar}));
         if (selection !== original || !current()) return {ok: false, error: 'player_changed'};
         for (const pick of picks) {
           const result = await playVoicePick(pick, current, {prefetch});
@@ -653,7 +657,7 @@
     const {action, themes, track_id: trackId} = command;
     const state = ui.playerSnapshot();
     if (!current() || state.track?.id !== trackId) return {ok: false, error: 'player_changed'};
-    if (action === 'next') return advance(themes, current);
+    if (action === 'next') return advance(themes, current, {similar: command.similar === true});
     if (action === 'reflect') return reflect(command, current);
     if (action === 'blend') return listenTogether(command, current);
     if (action === 'end') {
@@ -683,7 +687,7 @@
     // picks the listener has not been shown yet when there are enough of them.
     const original = selection;
     const shown = new Set((discovery?.picks || []).map((pick) => pick.id));
-    const ranking = fetchPicks(undefined, themes).then((list) => {
+    const ranking = fetchPicks(undefined, themes, [], {similar: command.similar === true}).then((list) => {
       const fresh = list.filter((pick) => !shown.has(pick.id));
       return fresh.length >= 3 ? fresh : list;
     });
