@@ -854,7 +854,9 @@
     return playlistField;
   }
   let savingPlaylist = false;
+  let savedPlaylistUrl = null;  // once saved, the button opens the playlist on Deezer
   $('recapPlaylist').addEventListener('click', async () => {
+    if (savedPlaylistUrl) { window.open(savedPlaylistUrl, '_blank', 'noopener'); return; }
     if (savingPlaylist) return;
     const ids = [...new Set(liked.map((p) => p.id).filter((id) => /^\d+$/.test(id)))];
     if (!ids.length) return ui.showToast({kind: 'silence', title: 'No likes yet', body: 'Give a pick a 👍 first, then save.', action: '', ms: 4000});
@@ -874,9 +876,12 @@
       const added = await pipe(`mutation Add($input: PlaylistAddTracksMutationInput!) {
         addTracksToPlaylist(input: $input) { __typename } }`, {input: {playlistId: String(playlistId), trackIds: ids}});
       if (/error|fail/i.test(added.addTracksToPlaylist?.__typename || '')) throw new Error('pipe_error');
-      button.textContent = 'Saved to Deezer ✓';
+      savedPlaylistUrl = 'https://www.deezer.com/playlist/' + encodeURIComponent(playlistId);
+      button.textContent = 'Open on Deezer ↗';
+      button.disabled = false;
+      button.title = `Saved “${title}” · open it on Deezer`;
       ui.showToast({kind: 'silence', title: `“${title}” is on your Deezer`, body: `${ids.length} track${ids.length > 1 ? 's' : ''} in a private playlist.`,
-        action: 'Open', onAction: () => window.open('https://www.deezer.com/playlist/' + encodeURIComponent(playlistId), '_blank', 'noopener'), ms: 8000});
+        action: 'Open', onAction: () => window.open(savedPlaylistUrl, '_blank', 'noopener'), ms: 8000});
       return;
     } catch (error) {
       button.textContent = label; button.disabled = false;
@@ -921,6 +926,7 @@
       .filter((mood, i, all) => i === 0 || mood !== all[i - 1]).slice(-3);
     const best = liked.find((p) => p.discovery) || liked[0];
     const finds = await discoveriesSummary();
+    $('toast').replaceChildren();  // earlier action messages must not cover the card; new ones still show
     ui.showRecap(lastRecap = {
       finds,
       minutes: Math.max(1, Math.round((Date.now() - startedAt) / 60000)),

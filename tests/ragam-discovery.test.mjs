@@ -273,3 +273,14 @@ test('a long sentence in several final chunks is shown whole', async (t) => {
   await page.evaluate(() => { window.voiceEvent('listening'); window.voiceEvent('transcript', 'Next one.'); });
   assert.doesNotMatch(await page.locator('#userWords').textContent(), /Maya/);  // a new turn starts fresh
 });
+
+test('the recap clears old messages but still shows new ones', async (t) => {
+  const {page} = await openDiscovery(t, () => []);
+  await page.evaluate(() => window.ui.showToast({kind: 'silence', title: 'Old message', body: 'before the recap', action: '', ms: 60000}));
+  await page.locator('#recapBtn').click();
+  await page.locator('#recap').waitFor();
+  assert.equal(await page.locator('#toast').getByText('Old message').count(), 0);
+  await page.locator('#recapPlaylist').click();  // nothing liked yet
+  await page.locator('#toast').getByText('No likes yet').waitFor();
+  assert.equal(await page.locator('#toast').getByText('No likes yet').isVisible(), true);
+});
