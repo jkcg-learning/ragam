@@ -261,3 +261,15 @@ test('listening together shows bridge picks for both people and keeps the song',
   assert.match(await page.locator('#picks').textContent(), /For both of you · Khruangbin & Radiohead/);
   assert.equal(await page.evaluate(() => window.ui.playerSnapshot().track.id), '101');
 });
+
+test('a long sentence in several final chunks is shown whole', async (t) => {
+  const {page} = await openDiscovery(t, () => []);
+  await page.evaluate(() => {
+    window.voiceEvent('listening');
+    window.voiceEvent('transcript', "I'm here with my friend Maya.");
+    window.voiceEvent('transcript', 'She loves Daft Punk.');
+  });
+  assert.match(await page.locator('#userWords').textContent(), /I'm here with my friend Maya\. She loves Daft Punk\./);
+  await page.evaluate(() => { window.voiceEvent('listening'); window.voiceEvent('transcript', 'Next one.'); });
+  assert.doesNotMatch(await page.locator('#userWords').textContent(), /Maya/);  // a new turn starts fresh
+});

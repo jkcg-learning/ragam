@@ -70,5 +70,15 @@ class BlendTests(unittest.TestCase):
                          [{'name': 'Maya', 'artists': ['A', 'B']}])
 
 
+
+class SharedTasteTests(unittest.TestCase):
+    def test_a_shared_favourite_is_common_ground(self):
+        result = blend(FakeCatalog(), [{'name': 'Maya', 'artists': ['Radiohead']}, {'name': None, 'artists': ['Radiohead']}])
+        self.assertEqual(result['mode'], 'bridge')
+        first = result['tracks'][0]['reason']['blend']
+        self.assertEqual((first['mode'], first['between'], first['playlist_count']), ('bridge', ['Radiohead'], 0))
+        self.assertNotIn('Radiohead', {t['artist']['name'] for t in result['tracks']})
+
+
 if __name__ == '__main__':
     unittest.main()

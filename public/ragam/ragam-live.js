@@ -238,12 +238,14 @@
         }, 10000);
       }, 4000);
     } else if (type === 'partial') {
-      if (value && ui.state === 'listening') ui.showUserWords(value + '…');
+      // Live words after what is already final in this turn.
+      if (value && ui.state === 'listening') ui.showUserWords((transcript ? transcript + ' ' : '') + value + '…');
     } else if (type === 'transcript') {
-      transcript = value;
+      // A long sentence arrives in several final chunks: show the whole turn, not only the last chunk.
+      transcript = transcript ? `${transcript} ${value}` : value;
       const track = ui.playerSnapshot().track;
       if (track) talkedAbout.add(track.id || track.title);
-      ui.showUserWords(value);
+      ui.showUserWords(transcript);
       ui.setThinkingStep('why');
     } else if (type === 'speaking') {
       clearTimeout(turnTimeout);
@@ -942,6 +944,7 @@
   });
 
   /* ---------- boot ---------- */
+  showMoment();  // only needs the device clock: no waiting for the network
   (async () => {
     try {
       session = await api('/api/session');
@@ -950,7 +953,6 @@
         try { ({openVoice} = await import('./ragam-voice.js')); } catch { /* music stays available */ }
       }
     } catch (error) { fail(error); }
-    showMoment();
     loadSuggestions();
     refreshProfile();
   })();

@@ -19,7 +19,6 @@ MAX_ARTISTS = 3        # per person
 RELATED = 25           # related artists read per named artist
 PLAYLISTS_PER_QUERY = 8
 MAX_PLAYLISTS = 24
-MIN_BRIDGE_PICKS = 3   # below this, fill with picks for each person
 
 
 def clean_people(people):
@@ -126,15 +125,42 @@ def blend(catalog, people, *, limit=6, exclude=(), workers=8):
                 entry['playlists'][pid] = str(found[pid].get('title', '')).strip()
                 entry['between'].update(present)
 
+    def top_track(aid):
+        try:
+            tracks = catalog.artist_top(aid, 5)
+        except CatalogError:
+            return None
+        return next((t for t in tracks if isinstance(t, dict) and 'id' in t and t.get('preview')
+                     and t.get('readable') is not False and str(t['id']) not in excluded), None)
+
     def closeness(entry):
         aid = _artist_id(entry['track'])
         return max((side[aid][0] for side in sides if aid in side), default=0.0)
 
-    ranked = sorted(candidates.values(), key=lambda e: (len(e['playlists']), closeness(e)), reverse=True)
     picks, used_artists = [], set()
+    overlap = []
+    for aid in set().union(*sides) - named:
+        reached = [i for i, side in enumerate(sides) if aid in side]
+        if len(reached) >= 2:
+            overlap.append((sum(sides[i][aid][0] for i in reached), aid, reached))
+    overlap.sort(reverse=True)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        tops = dict(zip([aid for _, aid, _ in overlap[:limit * 2]], pool.map(top_track, [aid for _, aid, _ in overlap[:limit * 2]])))
+    for _, aid, reached in overlap[:limit * 2]:
+        track = tops.get(aid)
+        if not track or len(picks) >= limit:
+            continue
+        used_artists.add(aid)
+        view = _track_view(track)
+        view['reason'] = {'themes': [], 'blend': {
+            'mode': 'bridge', 'between': list(dict.fromkeys(sides[i][aid][1] for i in reached)),
+            'people': [people[i]['name'] for i in reached], 'playlists': [], 'playlist_count': 0}}
+        picks.append(view)
+
+    ranked = sorted(candidates.values(), key=lambda e: (len(e['playlists']), closeness(e)), reverse=True)
     for entry in ranked:
         aid = _artist_id(entry['track'])
-        if aid in used_artists:
+        if aid in used_artists or len(picks) >= limit:
             continue
         used_artists.add(aid)
         view = _track_view(entry['track'])
@@ -144,22 +170,14 @@ def blend(catalog, people, *, limit=6, exclude=(), workers=8):
             'playlists': [{'title': title} for title in list(dict.fromkeys(entry['playlists'].values()))[:3]],
             'playlist_count': len(entry['playlists'])}}
         picks.append(view)
-        if len(picks) >= limit:
-            break
     mode = 'bridge' if picks else 'each'
 
-    # Too few bridges: alternate between the people, closest related artists first.
-    if len(picks) < MIN_BRIDGE_PICKS:
+    # Fill up after the bridges (or instead of them, when tastes are far apart): alternate between
+    # the people, closest related artists first.
+    if len(picks) < limit:
         queues = [sorted(((c, aid, seed) for aid, (c, seed) in side.items() if aid not in named and aid not in used_artists),
                          reverse=True) for side in sides]
 
-        def top_track(aid):
-            try:
-                tracks = catalog.artist_top(aid, 5)
-            except CatalogError:
-                return None
-            return next((t for t in tracks if isinstance(t, dict) and 'id' in t and t.get('preview')
-                         and t.get('readable') is not False and str(t['id']) not in excluded), None)
 
         while len(picks) < limit and any(queues):
             for i, queue in enumerate(queues):

@@ -622,7 +622,8 @@
     const out = [], r = p.reason || {}, near = r.goes_with, blend = r.blend;
     if (blend?.mode === 'bridge') {
       out.push(`For both of you · ${blend.between.join(' & ')}`);
-      out.push(`${blend.playlist_count} shared playlist${blend.playlist_count === 1 ? '' : 's'}`);
+      out.push(blend.playlist_count ? `${blend.playlist_count} shared playlist${blend.playlist_count === 1 ? '' : 's'}`
+        : 'Related to both sides');
     } else if (blend?.mode === 'for') {
       out.push(`For ${blend.person || 'you'} · like ${blend.via}`);
     }
@@ -642,7 +643,9 @@
     const r = p.reason || {}, parts = [], near = r.goes_with, blend = r.blend;
     if (blend?.mode === 'bridge') {
       const names = (blend.playlists || []).map((pl) => `“${pl.title}”`).join(', ');
-      parts.push(`It bridges ${blend.between.join(' and ')}: it's in ${blend.playlist_count} public playlist${blend.playlist_count === 1 ? '' : 's'} that already mix both tastes${names ? ` (${names})` : ''}.`);
+      parts.push(blend.playlist_count
+        ? `It bridges ${blend.between.join(' and ')}: it's in ${blend.playlist_count} public playlist${blend.playlist_count === 1 ? '' : 's'} that already mix both tastes${names ? ` (${names})` : ''}.`
+        : `Deezer relates this artist to both of your tastes (${blend.between.join(' and ')}).`);
     } else if (blend?.mode === 'for') {
       parts.push(`Picked for ${blend.person || 'you'}: Deezer relates this artist to ${blend.via}. Your tastes are far apart, so the picks take turns.`);
     }
