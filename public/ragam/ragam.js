@@ -405,13 +405,15 @@
   /* ====================================================================== */
   const audio = {
     node: null, fake: null, fakePos: 0, owner: null, previewTrack: null,
-    originalVolume: null, ducked: false, fade: null,
+    originalVolume: null, ducked: 1, fade: null,
     init() {
       this.node = $('previewAudio');
       this.node.addEventListener('timeupdate', () => { if (this.owner === 'hero') this.progress(this.node.currentTime, this.node.duration || 30); });
       this.node.addEventListener('ended', () => { this.setPaused(true); emit('previewEnded', this.previewTrack); });
       $('npPlay').addEventListener('click', () => this.toggleHero());
       $('npReplay').addEventListener('click', () => this.replay());
+      $('npLike').addEventListener('click', () => { if (currentTrack) emit('heroLike', currentTrack); });
+      $('npDislike').addEventListener('click', () => { if (currentTrack) emit('heroDislike', currentTrack); });
     },
     progress(pos, dur) {
       $('npProgress').style.width = `${clamp(pos / (dur || 30), 0, 1) * 100}%`;
@@ -461,13 +463,16 @@
       if (pick.preview) { this.node.src = pick.preview; this.node.play().catch(() => {}); }
     },
     stopAll() { clearInterval(this.fake); this.node.pause(); },
+    // duck(true) = speech level (25 %), duck(false) = full volume, duck(0.5) = any level in between.
     duck(on) {
-      if (on === this.ducked) return;
-      this.ducked = on;
+      const level = on === true ? 0.25 : on === false ? 1 : clamp(+on || 1, 0, 1);
+      if (level === this.ducked) return;
+      this.ducked = level;
       cancelAnimationFrame(this.fade);
       const from = this.node.volume;
       this.originalVolume ??= from;
-      const target = on ? this.originalVolume * 0.25 : this.originalVolume;
+      const target = this.originalVolume * level;
+      on = level < 1;
       const started = performance.now();
       const step = (now) => {
         const fraction = clamp((now - started) / 160, 0, 1);
@@ -478,6 +483,16 @@
       this.fade = requestAnimationFrame(step);
     }
   };
+
+  // Highlights the now-playing 👍/👎: 'like', 'dislike' or null.
+  function setVerdict(verdict) {
+    for (const [id, v] of [['npLike', 'like'], ['npDislike', 'dislike']]) {
+      const on = verdict === v;
+      $(id).classList.toggle('on', on);
+      $(id).setAttribute('aria-pressed', String(on));
+      if (on) { $(id).classList.remove('pop'); void $(id).offsetWidth; $(id).classList.add('pop'); }
+    }
+  }
 
   function playerSnapshot() {
     const track = audio.previewTrack || currentTrack;
@@ -496,6 +511,7 @@
     setCover($('npCover'), track.cover, track.title + track.artist);
     setCover($('bgCover'), track.cover, track.title + track.artist);
     if (!liveVoice) { $('caption').textContent = ''; showUserWords(''); }
+    setVerdict(null);
     hasPicks = false; $('picks').textContent = ''; $('resonanceMini').hidden = true;
     $('understood').hidden = true; $('picksEmpty').hidden = true;
     $('picksSub').textContent = 'Recommended from your listening';
@@ -937,6 +953,7 @@
     pausePreview: () => { audio.node.pause(); audio.setPaused(true); },
     showPicks: () => setMode('results'),
     duckMusic: (duck) => audio.duck(duck),
+    setVerdict,               // ('like' | 'dislike' | null) now-playing thumbs state
     setVoiceLevel,            // (0..1, bands[] 0..1) — call per animation frame while recording / speaking
     attachAnalyser,           // (AnalyserNode | null) — or let the orb read a Web Audio analyser itself
     setTrack,                 // ({title, artist, cover, preview})

@@ -109,9 +109,10 @@ export function openVoice({csrf, lang, state, onEvent}) {
         emit('ready', analyser);
       },
       onUserStartedSpeaking() {
+        // The service starts a turn only on real words (3 to interrupt Ragam), so a noise never
+        // mutes the reply here; a real interruption stops the audio on the server side.
         clearTimeout(tailTimer);
         phase = 'user';
-        playout.muted = true;
         emit('listening');
       },
       onUserStoppedSpeaking() {
@@ -120,7 +121,8 @@ export function openVoice({csrf, lang, state, onEvent}) {
         emit('thinking');
       },
       onUserTranscript(data) {
-        if (data.final) emit('transcript', data.text);
+        // Interim words show live what Ragam is hearing; the final text is the turn.
+        emit(data.final ? 'transcript' : 'partial', data.text);
       },
       onBotStartedSpeaking() {
         phase = 'bot';

@@ -494,3 +494,19 @@ body.mode-results .results { display: flex; }
 .reason .chip { height: auto; min-height: 30px; padding: 5px 12px; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.3; text-align: left; }
 .pick-actions { flex-wrap: wrap; row-gap: 8px; }
 .why-btn { white-space: nowrap; }
+
+
+/* ---------- Now playing: Love it / Not for me ---------- */
+.np-verdict { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; }
+.verdict { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.08); font-size: 15px; font-weight: 800;
+  transition: background .2s, border-color .2s, color .2s, transform .15s; }
+.verdict .ic { width: 20px; height: 20px; }
+.verdict:hover { background: rgba(255,255,255,.16); }
+.verdict:active { transform: scale(.95); }
+.verdict.like:hover, .verdict.like.on { background: rgba(55,226,165,.22); border-color: var(--mint); color: #b6f5da; }
+.verdict.dislike:hover, .verdict.dislike.on { background: rgba(255,138,128,.18); border-color: #ff8a80; color: #ffc4bd; }
+.verdict.like.on .ic path { fill: currentColor; }
+.verdict.pop { animation: verdictPop .45s var(--ease); }
+@keyframes verdictPop { 40% { transform: scale(1.12); } }
+.toast.ok .tic { background: rgba(55,226,165,.22); color: #8ff0c8; }
