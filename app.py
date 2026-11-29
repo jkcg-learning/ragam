@@ -493,6 +493,14 @@ def create_app(config=None, *, transport=upstream_transport, media_transport=fet
     def styles():
         return send_file(root / 'public/styles.css', mimetype='text/css')
 
+    @app.get('/home.css')
+    def home_css():
+        return send_file(root / 'public/home.css', mimetype='text/css')
+
+    @app.get('/home.js')
+    def home_js():
+        return send_file(root / 'public/home.js', mimetype='text/javascript')
+
     @app.get('/companion')
     def companion():
         return send_file(root / 'public/companion.html')
