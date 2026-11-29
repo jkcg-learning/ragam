@@ -107,6 +107,19 @@ class VoiceAnalysisTests(unittest.TestCase):
 
 
 class RecommendTests(unittest.TestCase):
+    def test_requested_artist_can_supply_another_track_after_a_like(self):
+        class ArtistCatalog(FakeCatalog):
+            def track(self, tid):
+                return self.artist_top(777)[0]
+
+            def artist_top(self, artist_id, limit=5):
+                return [dict(super().artist_top(artist_id)[0], id=tid,
+                             preview=f'https://preview/{tid}.mp3') for tid in (77, 78)]
+
+        result = recommend(ArtistCatalog(), [], artists=['Jacques Brel'], seed_track_id='77',
+                           discover=True, profile={'exclude': ['77']})
+        self.assertEqual([track['id'] for track in result['tracks']], ['78'])
+
     def test_ranks_by_theme_coverage_and_explains_with_real_playlists(self):
         result = recommend(FakeCatalog(), ['temps qui passe', 'mortalité'])
         ids = [t['id'] for t in result['tracks']]

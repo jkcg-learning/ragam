@@ -245,13 +245,14 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
                     hits.append(ref)
 
         def verify_artist(name):
-            """Closest catalogue artist (tolerates misheard spellings), then its most played readable track."""
+            """Closest catalogue artist, then its first readable track not already excluded."""
             try:
                 match = best_artist(name, catalog.search_artists(name, 5))
                 tracks = catalog.artist_top(match['id'], 5) if match else []
             except CatalogError:
                 return name, None, None
-            track = next((t for t in tracks if isinstance(t, dict) and 'id' in t and t.get('readable') is not False), None)
+            track = next((t for t in tracks if isinstance(t, dict) and 'id' in t
+                          and t.get('readable') is not False and str(t['id']) not in excluded), None)
             return name, match, track
 
         verified, suggested_by_artist = {}, {}
@@ -371,7 +372,7 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
     results, per_artist = [], {}
     for entry, view in enriched:
         discovery = bool(seed_genres and view['genres'] and not set(view['genres']) & set(seed_genres))
-        if discover and seed and view['artist']['id'] == seed['artist']['id']:
+        if discover and seed and view['artist']['id'] == seed['artist']['id'] and not entry.get('suggested'):
             continue
         score = base_score(entry) + (0.3 if discover and discovery else 0)
         if same_genre and seed_genres and view['genres']:

@@ -497,6 +497,12 @@ body.mode-results .results { display: flex; }
   body[data-state="speaking"] .companion { gap: 16px; }
 }
 
+/* Live replies are captions; long catalogue names must leave room for the controls. */
+body.live-voice .caption {
+  font-size: clamp(18px, 1.6vw, 24px); line-height: 1.4; font-weight: 600;
+  max-height: min(12rem, 24vh); overflow-y: auto; overflow-wrap: anywhere;
+}
+
 /* ---------- Fix: pick cards show their full text ---------- */
 .picks { grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }  /* one column when two would be too narrow */
 .pick-title-row { flex-wrap: wrap; row-gap: 4px; }
@@ -521,4 +527,3 @@ body.mode-results .results { display: flex; }
 .verdict.pop { animation: verdictPop .45s var(--ease); }
 @keyframes verdictPop { 40% { transform: scale(1.12); } }
 .toast.ok .tic { background: rgba(55,226,165,.22); color: #8ff0c8; }
-

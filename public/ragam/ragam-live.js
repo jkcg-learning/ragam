@@ -157,6 +157,7 @@
     conversation = null;
     clearTimeout(turnTimeout);
     clearTimeout(captionTimeout);
+    cancelPicksReveal();
     reply = '';
     $('caption').textContent = '';
     active?.close();
@@ -183,12 +184,12 @@
     $('recapBtn').click();
   }
 
-  // Picks the listener explicitly asked for ("give me a few more like this") open as cards once
-  // Ragam has finished saying them. Other discovery updates stay in place, without a screen jump.
+  // Requested picks open after the reply, or after a bounded wait if audio completion is lost.
+  // Other discovery updates stay in place, without a screen jump.
   let pendingReveal = null;  // {selection, timer}
   function requestPicksReveal() {
     clearTimeout(pendingReveal?.timer);
-    pendingReveal = {selection, timer: setTimeout(revealRequestedPicks, 6000)};
+    pendingReveal = {selection, timer: setTimeout(() => revealRequestedPicks(true), 6000)};
   }
   function cancelPicksReveal() {
     clearTimeout(pendingReveal?.timer);
@@ -196,14 +197,17 @@
   }
   // The listener already chose a view themselves: never pull them back to the picks.
   for (const id of ['seePicks', 'backToListening']) $(id)?.addEventListener('click', cancelPicksReveal);
-  function revealRequestedPicks() {
+  function revealRequestedPicks(force = false) {
     const reveal = pendingReveal;
     if (!reveal) return;
-    pendingReveal = null;
-    clearTimeout(reveal.timer);
-    if (reveal.selection !== selection || !discovery?.picks?.length) return;  // the listener moved on
-    if (['listening', 'thinking', 'speaking'].includes(ui.state)) { requestPicksReveal(); return; }
-    ui.renderPicks(discovery.picks, true);
+    if (reveal.selection !== selection || !discovery?.picks?.length || ui.state === 'listening') {
+      cancelPicksReveal();
+      return;
+    }
+    if (!force && ['thinking', 'speaking'].includes(ui.state)) return;
+    cancelPicksReveal();
+    ui.renderPicks(discovery.picks, false);
+    ui.showPicks();
   }
 
   function voiceEvent(active, type, value) {
@@ -214,6 +218,7 @@
       waitForSpeech();
     } else if (type === 'listening') {
       voiceTurn += 1;
+      cancelPicksReveal();
       clearTimeout(turnTimeout);
       clearTimeout(captionTimeout);
       reply = transcript = '';
@@ -352,17 +357,17 @@
       moment: {daypart, weekend}};
   }
 
-  async function fetchPicks(track = ui.playerSnapshot().track, themes = [], artists = [], {matchThemes = false, similar = false} = {}) {
+  async function fetchPicks(track = ui.playerSnapshot().track, themes = [], artists = [], {matchThemes = false, similar = false, limit = 6, timeout = 9000} = {}) {
     // similar: "same vibe / same genre": stay in the playing song's genre instead of pushing discovery.
     const params = new URLSearchParams(similar
-      ? {discover: '0', same_genre: '1', limit: '6', from_seed: '1', moment: listeningMoment().daypart}
-      : {discover: '1', limit: '6', from_seed: '1', moment: listeningMoment().daypart});
+      ? {discover: '0', same_genre: '1', limit: String(limit), from_seed: '1', moment: listeningMoment().daypart}
+      : {discover: '1', limit: String(limit), from_seed: '1', moment: listeningMoment().daypart});
     if (similar) matchThemes = false;
     const seed = track && trackFields(track).track_id;
     if (seed) params.set('seed', seed);
     for (const theme of themes) params.append('themes', theme);
     for (const artist of artists) params.append('artists', artist);
-    const data = await api('/recommendations?' + params, {signal: AbortSignal.timeout(9000)});
+    const data = await api('/recommendations?' + params, {signal: AbortSignal.timeout(timeout)});
     const requested = new Set(themes.map((theme) => theme.trim().toLowerCase()));
     return data.tracks.map(fromRecommendation).filter((pick) => pick.preview && !played.has(pick.id) &&
       (!matchThemes || pick.reason.themes?.some(({theme}) => requested.has(theme.toLowerCase()))));
@@ -393,9 +398,18 @@
     const original = selection;
     const result = (async () => {
       try {
-        const picks = await (!similar && !themes.length && (discovery?.ranking || prefetched) ||
+        const started = performance.now();
+        const cached = !similar && !themes.length && (discovery?.ranking || prefetched);
+        let picks = await (cached ||
           fetchPicks(undefined, themes, [], {matchThemes: themes.length > 0, similar}));
         if (selection !== original || !current()) return {ok: false, error: 'player_changed'};
+        // A small prefetched pool can be exhausted. Refresh once with more candidates,
+        // leaving time for playback acknowledgement within the voice tool's ten seconds.
+        const elapsed = Math.ceil(performance.now() - started);
+        if (cached && !picks.length && elapsed < 3000) {
+          picks = await fetchPicks(undefined, themes, [], {limit: 20, timeout: 5000 - elapsed});
+          if (selection !== original || !current()) return {ok: false, error: 'player_changed'};
+        }
         for (const pick of picks) {
           const result = await playVoicePick(pick, current, {prefetch});
           if (result.ok || result.error === 'player_changed') return result;

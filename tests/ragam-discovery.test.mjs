@@ -76,7 +76,7 @@ async function openDiscovery(t, recommendations) {
     if (path === '/recommendations') {
       const themes = url.searchParams.getAll('themes');
       history.push(themes);
-      const tracks = await recommendations(themes);
+      const tracks = await recommendations(themes, url.searchParams);
       return route.fulfill({json: {tracks}});
     }
     if (['/preview/101.wav', '/preview/102.wav', '/preview/103.wav'].includes(path)) {
@@ -156,6 +156,19 @@ test('an unavailable preview and an unrelated mood fallback leave the current so
   assert.equal((await result(page, 'available')).track.id, '103');
 });
 
+test('next searches a larger pool when the prefetched recommendations are empty', async (t) => {
+  const limits = [];
+  const {page} = await openDiscovery(t, (_themes, params) => {
+    limits.push(params.get('limit'));
+    return params.get('limit') === '20' ? [pick('102', 'Fresh choice', 'calm')] : [];
+  });
+  await command(page, 'next', 'retry-empty');
+  const next = await result(page, 'retry-empty');
+  assert.equal(next.ok, true);
+  assert.equal(next.track.id, '102');
+  assert(limits.includes('20'));
+});
+
 test('interrupting overlapping rankings restores the last completed picks', async (t) => {
   const requests = new Map();
   const {page, history} = await openDiscovery(t, (themes) => {
@@ -196,6 +209,39 @@ test('asking for suggestions opens the picks once Ragam has finished speaking', 
   await page.waitForFunction(() => document.body.classList.contains('mode-results'));
   assert.match(await page.locator('#picks').textContent(), /Quiet Harbour/);
   assert.equal(await page.evaluate(() => window.ui.playerSnapshot().track.id), '101');  // the song keeps playing
+});
+
+test('suggestions appear after six seconds even if speech completion never arrives', async (t) => {
+  const {page} = await openDiscovery(t, () => [pick('102', 'Quiet Harbour', 'calm')]);
+  await page.clock.install();
+  await command(page, 'suggest', 'stalled-reply', {themes: ['calm']});
+  assert.equal((await result(page, 'stalled-reply')).ok, true);
+  await page.evaluate(() => {
+    window.voiceEvent('speaking');
+    window.voiceEvent('reply', 'Here are a few more tracks that fit your request.');
+  });
+  await page.clock.fastForward(6100);
+  assert.equal(await page.locator('#picks').isVisible(), true);
+  assert.match(await page.locator('#picks').textContent(), /Quiet Harbour/);
+  assert.equal(await page.locator('#resultsVoiceEnd').isVisible(), true);
+  assert.equal(await page.evaluate(() => window.ui.playerSnapshot().track.id), '101');
+});
+
+test('the suggestion fallback respects a new turn and manual navigation', async (t) => {
+  const {page} = await openDiscovery(t, () => [pick('102', 'Quiet Harbour', 'calm')]);
+  await page.clock.install();
+  await command(page, 'suggest', 'interrupted', {themes: ['calm']});
+  await result(page, 'interrupted');
+  await page.evaluate(() => window.voiceEvent('listening'));
+  await page.clock.fastForward(6100);
+  assert.equal(await page.locator('#picks').isVisible(), false);
+  await command(page, 'suggest', 'manual', {themes: ['calm']});
+  await result(page, 'manual');
+  await page.locator('#seePicks').click();
+  await page.getByRole('button', {name: 'Back to listening'}).click();
+  await page.evaluate(() => window.voiceEvent('speaking'));
+  await page.clock.fastForward(6100);
+  assert.equal(await page.locator('#picks').isVisible(), false);
 });
 
 test('asking to end the session shows the recap after the goodbye and ends voice', async (t) => {

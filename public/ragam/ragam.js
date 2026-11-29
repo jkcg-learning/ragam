@@ -1039,6 +1039,7 @@
     },
     setVoiceStatus,
     get showingPicks() { return body.classList.contains('mode-results'); },
+    showPicks: () => { if (hasPicks) setMode('results'); },
     playerSnapshot,
     replayPreview: () => audio.replay(),
     pausePreview: () => { audio.node.pause(); audio.setPaused(true); },
