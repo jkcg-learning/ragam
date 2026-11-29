@@ -171,8 +171,15 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         # A first listen has no conversation themes yet. Use the catalogue's
         # genre (or artist) as the playlist query and keep the normal ranking.
         weights.update(dict.fromkeys(clean_themes(seed_genres[:2] or [seed['artist']['name']]), 1.0))
+    moment_theme = None
     if moment in MOMENT_QUERIES and weights and MOMENT_QUERIES[moment] not in {t.lower() for t in weights}:
-        weights[MOMENT_QUERIES[moment]] = MOMENT_WEIGHT
+        moment_theme = MOMENT_QUERIES[moment]
+        weights[moment_theme] = MOMENT_WEIGHT
+    # Picks found only through the time of day stay a minority: the listener's themes come first.
+    moment_cap = max(1, limit // 3)
+
+    def moment_only(hits, suggested=None, near=None):
+        return bool(moment_theme) and set(hits) == {moment_theme} and not suggested and not near
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         def playlists_for(theme):
@@ -296,7 +303,15 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
             score += NEIGHBOR_WEIGHT * (entry['near']['weight'] if entry.get('near') else 0)
             return score + (0.6 if entry.get('suggested') else 0)
 
-        ranked = sorted(candidates.values(), key=base_score, reverse=True)[:limit * 2]
+        ranked, extra_moment = [], 0
+        for entry in sorted(candidates.values(), key=base_score, reverse=True):
+            if moment_only(entry['hits'], entry.get('suggested'), entry.get('near')):
+                if extra_moment > moment_cap:  # keep a few spares in case the listener's themes run short
+                    continue
+                extra_moment += 1
+            ranked.append(entry)
+            if len(ranked) >= limit * 2:
+                break
 
         def with_genres(entry):
             view = _track_view(entry['track'])
@@ -323,14 +338,27 @@ def recommend(catalog, themes, *, seed_track_id=None, mood=None, discover=False,
         results.append(view)
     results.sort(key=lambda v: v['score'], reverse=True)
 
-    picked = []
+    picked, held, moment_picks = [], [], 0
     for view in results:
         artist = view['artist']['id']
         if per_artist.get(artist, 0) >= 2:
             continue
+        only_moment = moment_only([t['theme'] for t in view['reason']['themes']],
+                                  view['reason']['suggested_artist'], view['reason']['goes_with'])
+        if only_moment and moment_picks >= moment_cap:
+            held.append(view)
+            continue
+        moment_picks += only_moment
         per_artist[artist] = per_artist.get(artist, 0) + 1
         picked.append(view)
         if len(picked) >= limit:
             break
+    for view in held:  # the listener's themes ran short: fill up rather than return fewer picks
+        if len(picked) >= limit:
+            break
+        artist = view['artist']['id']
+        if per_artist.get(artist, 0) < 2:
+            per_artist[artist] = per_artist.get(artist, 0) + 1
+            picked.append(view)
     return {'themes': list(weights), 'seed': seed, 'tracks': picked, 'warnings': warnings,
             'artists': list(verified.values()), 'goes_with': near_info}

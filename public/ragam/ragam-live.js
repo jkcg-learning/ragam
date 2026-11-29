@@ -753,9 +753,9 @@
     ctx.fillStyle = '#fff'; ctx.font = font(800, 48); ctx.fillText(r.moods.join('  →  '), P, y + 135);
 
     const d = r.discovery || {};
-    label('Best discovery', y + 215);
+    label('Best discovery', y + 205);
     const cover = await loadImage(d.cover);
-    const cy = y + 245, size = 150;
+    const cy = y + 232, size = 140;
     if (cover) {
       ctx.save(); ctx.beginPath(); ctx.roundRect(P, cy, size, size, 28); ctx.clip();
       ctx.drawImage(cover, P, cy, size, size); ctx.restore();
@@ -769,18 +769,18 @@
     if (r.finds) {
       const tiles = [[r.finds.artists.length, 'new artists'], [r.finds.lesser, 'lesser-known'],
         [r.finds.loved, 'Loved Tracks'], [r.finds.genres, 'new genres']];
-      const tw = (W - 2 * P - 3 * 20) / 4, ty = H - 250;
-      label('My discoveries', ty - 24);
+      const tw = (W - 2 * P - 3 * 20) / 4, ty = H - 232;
+      label('My discoveries', ty - 26);
       tiles.forEach(([n, text], i) => {
         const x = P + i * (tw + 20);
         ctx.fillStyle = i === 0 ? 'rgba(162,56,255,.5)' : 'rgba(255,255,255,.12)';
-        ctx.beginPath(); ctx.roundRect(x, ty, tw, 130, 24); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = font(900, 56); ctx.fillText(String(n), x + 22, ty + 68);
-        ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = font(700, 24); ctx.fillText(text, x + 22, ty + 108);
+        ctx.beginPath(); ctx.roundRect(x, ty, tw, 118, 24); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = font(900, 52); ctx.fillText(String(n), x + 22, ty + 62);
+        ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = font(700, 24); ctx.fillText(text, x + 22, ty + 99);
       });
     }
     ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = font(700, 32);
-    ctx.fillText(r.stats.join('  ·  '), P, H - 70);
+    ctx.fillText(r.stats.join('  ·  '), P, H - 58);
     return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
   }
   function downloadCard(blob) {
@@ -892,7 +892,9 @@
     let profile = null;
     try { profile = await api('/profile'); } catch { /* recap from this page only */ }
     const top = (profile?.resonances || []).slice().sort((a, b) => b.weight - a.weight)[0];
-    const moods = (profile?.mood?.history || []).filter((h) => h.energy != null).slice(-3).map((h) => moodLabel(h.energy));
+    // The mood journey: consecutive repeats collapse ("calm → calm → energetic" reads "calm → energetic").
+    const moods = (profile?.mood?.history || []).filter((h) => h.energy != null).map((h) => moodLabel(h.energy))
+      .filter((mood, i, all) => i === 0 || mood !== all[i - 1]).slice(-3);
     const best = liked.find((p) => p.discovery) || liked[0];
     const finds = await discoveriesSummary();
     ui.showRecap(lastRecap = {

@@ -521,3 +521,6 @@ body.mode-results .results { display: flex; }
 .verdict.pop { animation: verdictPop .45s var(--ease); }
 @keyframes verdictPop { 40% { transform: scale(1.12); } }
 .toast.ok .tic { background: rgba(55,226,165,.22); color: #8ff0c8; }
+
+/* The recap is the moment: earlier action messages must not cover the card. */
+.recap:not([hidden]) ~ .toasts { display: none; }
