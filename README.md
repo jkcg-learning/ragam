@@ -1,5 +1,11 @@
 # Ragam
 
+First prize. [The post](https://www.linkedin.com/feed/update/urn:li:activity:7532887237739614208/).
+
+![Ragam](docs/images/ragam-first-slide.png)
+
+![Winning moment](docs/images/winning-moment.jpg)
+
 Play a track and talk. Ragam hears why it moves you, finds songs on Deezer that do the same, and learns your taste as you go.
 
 The browser talks only to `http://localhost:3000`. That process serves the pages, including [Ragam](http://localhost:3000/ragam/). A second process handles live speech. One command installs what is missing and runs both. Ctrl+C stops both.
